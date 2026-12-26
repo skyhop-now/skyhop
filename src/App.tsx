@@ -21,7 +21,7 @@ import { CLOSE_MS, JoinSky, PART_MS } from "@/components/join-sky"
 import { MealDialog } from "@/components/meal-dialog"
 import { isFoodCategory } from "@/lib/meals"
 import { loadSidebarWidth } from "@/lib/sidebar-width"
-import { GOOGLE_MAPS_API_KEY, usesGoogle } from "@/lib/google"
+import { GOOGLE_MAPS_API_KEY, learnMapsSwitch, usesGoogle } from "@/lib/google"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
@@ -63,6 +63,7 @@ import { CATEGORY_COLORS, type Candidate, type Category, type Day, type Place } 
 import { categoryName, count, dayName, searchLanguage, t, useLang } from "@/lib/i18n"
 
 // The map is most of the code. Which one depends on the plan, so it's fetched once the account is here, with the planner.
+// The planner waits until the server has said whether Google Maps is turned off, so a turned-off map is never loaded.
 const MapView = lazy(() =>
   usesGoogle() ? import("@/components/google-travel-map").then((m) => ({ default: m.GoogleTravelMap })) : import("@/components/travel-map").then((m) => ({ default: m.TravelMap })),
 )
@@ -90,6 +91,11 @@ export default function App({ revealed = true }: { revealed?: boolean }) {
   const [failure, setFailure] = useState<Error | null>(null)
   const begin = () => void start().catch(setFailure)
   useEffect(begin, [])
+  // Nothing that uses Google Maps shows before this is known, so a turned-off Google Maps is never loaded.
+  const [mapsKnown, setMapsKnown] = useState(false)
+  useEffect(() => {
+    void learnMapsSwitch().then(() => setMapsKnown(true))
+  }, [])
   useEffect(follow, [])
   const isLoaded = data !== null
   const openId = data?.library.currentId
@@ -123,7 +129,7 @@ export default function App({ revealed = true }: { revealed?: boolean }) {
     }
   }
 
-  const planner = data && (
+  const planner = data && mapsKnown && (
     <Planner
       // Importing or changing itinerary starts the planner over, like a fresh page load.
       key={data.session}

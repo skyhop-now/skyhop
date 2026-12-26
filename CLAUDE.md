@@ -59,7 +59,7 @@ for everyone to see, so a secret must never have that prefix.
 | `npm run build` | Types, then the production build into `dist/` |
 | `npm run db:generate` | Writes a migration after `server/db/schema.ts` changed |
 
-Before every push, `npm test`, `npm run lint` and `npm run build` should pass. There's no CI that does it for you.
+Before every push, `npm test`, `npm run lint` and `npm run build` should pass. GitHub Actions runs the same checks on every pull request to `main` and on every push to `main`: typecheck, lint, the full test suite against Postgres 17 (`TEST_DATABASE_URL`), the production build, and a check that `drizzle-kit generate` writes nothing new.
 
 Only one dev server can use `.data/` at a time. For a second one: `SKYHOP_DATA_DIR=/tmp/skyhop-two npm run dev -- --port 5174`.
 
@@ -157,6 +157,8 @@ The answer then ends with a `use`, the browser does it, and sends the same quest
 
 Every real question costs money, so anything that calls Gemini or Monid must go through `spendQuestion` first.
 
+**Switches for costs running away.** `SKY_DISABLED=on` makes `POST /chat` answer 503 "Sky is temporarily unavailable. Try again later." before anything is counted or asked of Gemini. `MAPS_DISABLED=on` makes browsers use the OpenStreetMap map and search, and skip Google's lookups for places, photos, ratings and reviews, as they do without a key. That includes Sky: `findsOnGoogle()` and `loadGoogle` stay off, so a Free answer never loads Google's script either. The browser learns both from `GET /config` before the planner shows, and waits at most 3 seconds for it. Both are off unless set to on, true, yes or 1 (`server/kill-switch.ts`). Vercel only gives a deployment the settings it was built with, so redeploy after changing one.
+
 ### What a question costs
 
 Keep this true: when you change how many calls are made, how much is sent along or how long something is kept, change it here too. Prices were looked up on December 24, 2026.
@@ -166,7 +168,7 @@ Keep this true: when you change how many calls are made, how much is sent along 
 1. **Plan**, one Gemini call for most questions, and at most 4 (`ROUNDS`), or 7 with the app's tools (`ROUNDS_WITH_TOOLS`), over all legs together. It reads the question, files, chat and trip, and decides what's needed. It only plans again when it asks to, when a change was refused, or once hotel prices are in. If Gemini can answer it alone, change the trip, or they name the place, it ends here.
 2. **Search**, only when what people post would help. Two searches on each of three sites, and a third on a site where those find fewer than 8 posts: 6 to 9 in all.
 3. **Write**. One Gemini call for ideas, or for something to add. For a whole trip it's **one call for each day**, up to 7 at a time (`planDays`, through `server/in-turn.ts`).
-4. **Find**, in the browser. Each place is looked up on Google Maps, on every plan. On Free the Google script loads only for this (`loadGoogle` in `src/lib/google.ts`), and asks for no photos or ratings (`detailFields` in `src/lib/google-find.ts`), which is the $17 price.
+4. **Find**, in the browser. Each place is looked up on Google Maps, on every plan. On Free the Google script loads only for this (`loadGoogle` in `src/lib/google.ts`), and asks for no photos or ratings (`detailFields` in `src/lib/google-find.ts`), which is the $17 price. With `MAPS_DISABLED` on, places are looked up on OpenStreetMap instead, and Google's script is not loaded.
 
 The Gemini calls are for one round of planning. Every extra round adds one, so at most 6 more. Each time the app does something, that's an extra round too.
 
@@ -265,7 +267,7 @@ A week's plan counts as **one question**, like "do I need cash?", though it cost
 - **Free keeps one trip**: the oldest of their own, by when it was made and then by id (`changeable`). Someone back on Free with more can read and delete all of them, change only that one, and make no new one while they have one (`needRoomForTrip`, 422 `limit_reached`). Trips they joined don't count. A summary that can't be changed has `readOnly: true`, and the sidebar says so.
 - **When a host's plan ends**, the guests stay. The trip goes on working for everyone if it's the host's oldest, and is otherwise read-only for everyone. Nobody new gets in, also with an invitation or a code from before, until the host pays again. A Premium host with more than 5 people who goes to Plus keeps them all, and nobody new gets in until it's within 5.
 - Trips and chats are kept the same way on every plan: trips through the outbox, chats in `localStorage`. `src/lib/tab-store.ts` only picks up a trip that a page from before this handed over as it reloaded.
-- **Free gets OpenStreetMap's map and search, and no Google ratings, photos or reviews.** `access.maps` and `access.ratings` say so, `chooseMaps` in `src/lib/google.ts` applies them once before the planner shows, and the code asks `usesGoogle()`, `showsRatings()` and `findsOnGoogle()`, never the key. Another plan reloads the page, as a page can't swap its map. Nothing on the server pays Google, so there's nothing for it to refuse: see "What a question costs".
+- **Free gets OpenStreetMap's map and search, and no Google ratings, photos or reviews.** `access.maps` and `access.ratings` say so, `chooseMaps` in `src/lib/google.ts` applies them once before the planner shows, and the code asks `usesGoogle()`, `showsRatings()` and `findsOnGoogle()`, never the key. `MAPS_DISABLED` turns all three off, including Sky's lookups. Another plan reloads the page, as a page can't swap its map. Nothing on the server pays Google, so there's nothing for it to refuse: see "What a question costs".
 - A place that was kept without a photo is looked up again on a paid plan, so trips made on Free get their photos after an upgrade.
 - **Sky waits for a confirmed email address** from people who don't pay (`mustConfirm` in `server/confirm.ts`, asked in `spendQuestion` before anything is counted, 403 `unconfirmed`). See "Accounts" below.
 - `GET /me` tells the app what's allowed, in `access`: `trips`, `people` (0: can't host), `maps`, `ratings`, `sky` and `mustConfirm`. That's only for showing it. Hiding a button protects nothing: the server must refuse too.

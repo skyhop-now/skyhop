@@ -678,6 +678,7 @@ export const es: Record<keyof typeof zh, string> = {
   "Not counted, in another currency: {list}.": "Sin contar, en otra moneda: {list}.",
   "See it on {site}": "Verlo en {site}",
   "Sky can't answer yet.": "Sky aún no puede responder.",
+  "Sky is temporarily unavailable. Try again later.": "Sky no está disponible por ahora. Inténtalo más tarde.",
   "That's a lot of questions for one day. Try again tomorrow.": "Son muchas preguntas para un día. Inténtalo de nuevo mañana.",
   "Add Images And Files": "Añadir imágenes y archivos",
   "Added files": "Archivos añadidos",

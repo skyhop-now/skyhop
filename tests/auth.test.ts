@@ -286,7 +286,7 @@ describe("the hosted function", () => {
 
   test("finds the address behind Vercel's rewrite", async () => {
     for (const path of ["/config", "/config?__path=config", "/index?__path=config", "?__path=config"])
-      expect(await (await hosted(settings, path)).json(), path).toEqual({ google: false, apple: false, passwordReset: false, macApp: true, payments: false, metrics: null })
+      expect(await (await hosted(settings, path)).json(), path).toEqual({ google: false, apple: false, passwordReset: false, macApp: true, payments: false, metrics: null, skyDisabled: false, mapsDisabled: false })
   })
 })
 

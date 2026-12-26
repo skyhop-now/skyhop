@@ -66,7 +66,7 @@ const apple = () => {
 }
 
 /** Which ways of signing in are set up on this server. */
-export const authConfig = (): Omit<Config, "payments" | "metrics"> => ({ google: google() !== null, apple: apple() !== null, passwordReset: canSendEmail(), macApp: true })
+export const authConfig = (): Omit<Config, "payments" | "metrics" | "skyDisabled" | "mapsDisabled"> => ({ google: google() !== null, apple: apple() !== null, passwordReset: canSendEmail(), macApp: true })
 
 /** The addresses Vercel gives this deployment, the one people use first. */
 function hostedUrls() {

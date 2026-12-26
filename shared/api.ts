@@ -549,7 +549,7 @@ export type Invitation = { id: string; name: string | null; people: Person[]; da
 export type JoinCode = { code: string; endsAt: string }
 export type InvitationList = { invitations: Invitation[] }
 /** Which ways of signing in are set up on this server. */
-export type Config = { google: boolean; apple: boolean; passwordReset: boolean; /** Google and Apple also work from the Mac app. */ macApp: boolean; /** Plans can be bought. */ payments: boolean; /** For counting visits with PostHog, and whether to ask before that. */ metrics: { key: string; askFirst: boolean } | null }
+export type Config = { google: boolean; apple: boolean; passwordReset: boolean; /** Google and Apple also work from the Mac app. */ macApp: boolean; /** Plans can be bought. */ payments: boolean; /** For counting visits with PostHog, and whether to ask before that. */ metrics: { key: string; askFirst: boolean } | null; /** SKY_DISABLED is on: Sky answers nothing for now. */ skyDisabled: boolean; /** MAPS_DISABLED is on: use the OpenStreetMap map and search, without looking places up on Google. */ mapsDisabled: boolean }
 /** A page at Polar to go to. */
 export type PageLink = { url: string }
 
