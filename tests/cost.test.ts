@@ -1,7 +1,7 @@
 /** Fair-use cost: prices, the monthly cap, and that every answer including a leg is counted. */
 import { sql } from "drizzle-orm"
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
-import { addCost, capOf, costNanos, geminiNanos, mapsNanos, nanosOf, warnOf } from "../server/cost.js"
+import { addCost, alertOf, capOf, costNanos, FAIR_USE, geminiNanos, mapsNanos, monthWindow, nanosOf, passWindow, warnOf } from "../server/cost.js"
 import { skyCost, subscription } from "../server/db/schema.js"
 import { SkyEvent } from "../shared/api.js"
 import { getMe, makeApp, signUp, type Person, type TestApp } from "./helpers.js"
@@ -68,13 +68,14 @@ describe("the monthly ceiling", () => {
   test("warns from $14.50, and at the cap Sky says so and when it starts again", async () => {
     await give(who, "premium")
     await fill(who, 14.5)
-    expect((await getMe(who)).access.fairUse).toMatchObject({ warn: true, capped: false })
+    expect((await getMe(who)).access.fairUse).toMatchObject({ warn: true, capped: false, resets: monthWindow().end.toISOString() })
     await fill(who, 25.75)
     expect((await getMe(who)).access.fairUse).toMatchObject({ warn: true, capped: true })
     const events = await eventsOf(await who.post("/chat", QUESTION))
     expect(events[0]).toEqual({ type: "start", sample: false })
     expect(words(events)).toMatch(/fair-use limit/)
-    expect(words(events)).toMatch(/starts again/)
+    expect(words(events)).toContain(monthWindow().end.toISOString())
+    expect(words(events)).not.toMatch(/January|December/)
     expect(events.at(-1)).toEqual({ type: "done" })
     // Asking at the cap doesn't add more cost, and doesn't call Gemini.
     expect(await costNanos(t.db, who.id)).toBe(nanosOf(25.75))
@@ -102,10 +103,40 @@ describe("the monthly ceiling", () => {
     expect((await who.post("/chat", QUESTION)).status).toBe(200)
   })
 
-  test("the database refuses a negative cost and a period that isn't a month", async () => {
+  test("the database refuses a negative cost and a period that isn't a month or a pass", async () => {
     await give(who, "premium")
     await expect(t.db.execute(sql`insert into sky_cost (user_id, period, nanos) values (${who.id}, ${month()}, -1)`)).rejects.toThrow()
     await expect(t.db.execute(sql`insert into sky_cost (user_id, period, nanos) values (${who.id}, 'soon', 1)`)).rejects.toThrow()
+    await t.db.insert(skyCost).values({ userId: who.id, period: "pass:ord_abc-123", nanos: 1 })
+  })
+
+  test("a pass window is counted apart from the calendar month, and uses the Plus cap", async () => {
+    await give(who, "plus")
+    const start = new Date("2026-12-10T00:00:00Z")
+    const end = new Date("2027-01-09T00:00:00Z")
+    const pass = passWindow("ord_abc-123", start, end)
+    await addCost(t.db, who.id, nanosOf(20), { plan: "plus", window: pass, now: start })
+    expect(await costNanos(t.db, who.id, start, pass)).toBe(nanosOf(20))
+    expect(await costNanos(t.db, who.id, start)).toBe(0)
+    expect(capOf("plus", start)).toBeCloseTo(25.75 * FAIR_USE.plusOfPremium)
+    expect((await getMe(who)).access.fairUse).toMatchObject({ warn: false, capped: false })
+  })
+
+  test("the internal margin is marked once when Plus or Premium first crosses it", async () => {
+    expect(alertOf("plus")).toBe(5.75)
+    expect(alertOf("premium")).toBe(9.5)
+    expect(alertOf("free")).toBeNull()
+    await give(who, "premium")
+    await addCost(t.db, who.id, nanosOf(9.49), { plan: "premium" })
+    const [before] = await t.db.select().from(skyCost).where(sql`${skyCost.userId} = ${who.id}`)
+    expect(before.marginAlertedAt).toBeNull()
+    await addCost(t.db, who.id, nanosOf(0.02), { plan: "premium" })
+    const [after] = await t.db.select().from(skyCost).where(sql`${skyCost.userId} = ${who.id}`)
+    expect(after.marginAlertedAt).toBeTruthy()
+    const marked = after.marginAlertedAt
+    await addCost(t.db, who.id, nanosOf(1), { plan: "premium" })
+    const [again] = await t.db.select().from(skyCost).where(sql`${skyCost.userId} = ${who.id}`)
+    expect(again.marginAlertedAt?.getTime()).toBe(marked?.getTime())
   })
 })
 

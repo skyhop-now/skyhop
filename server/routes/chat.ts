@@ -1,6 +1,6 @@
 import { Hono } from "hono"
 import { AskSky, type SkyEvent } from "../../shared/api.js"
-import { addCost, capAnswer, geminiNanos, mapsNanos, overCap } from "../cost.js"
+import { addCost, capAnswer, geminiNanos, mapsNanos, overCap, windowFor } from "../cost.js"
 import { ApiFailure, body, forLog, type Env, ipOf } from "../http.js"
 import { count } from "../metrics.js"
 import { accessOf, spendQuestion, tripDaysOf } from "../plans.js"
@@ -37,10 +37,11 @@ chat.post("/", async (c) => {
     await tripDaysOf(db, user.id),
   )
   const access = await accessOf(db, user)
+  const window = await windowFor(db, user.id)
   // A new question waits at the cap. A leg of one already under way goes on, so an answer is never cut off.
-  if (!isNext && (await overCap(db, user.id, access.plan))) {
+  if (!isNext && (await overCap(db, user.id, access.plan, new Date(), window))) {
     count("hit a limit", user.id, headers, { why: "fair use" })
-    return politeCap(asked.language)
+    return politeCap(asked.language, window)
   }
   // Vercel sets the first itself and drops what a visitor sends, so it can't be made up.
   const ip = ipOf(c)
@@ -59,7 +60,7 @@ chat.post("/", async (c) => {
     if (saved) return
     saved = true
     const nanos = geminiNanos(read, wrote) + mapsNanos(lookups, access.ratings)
-    await addCost(db, user.id, nanos).catch((e: unknown) => console.error("chat:", forLog(e)))
+    await addCost(db, user.id, nanos, { plan: access.plan, window, headers }).catch((e: unknown) => console.error("chat:", forLog(e)))
   }
   const ended = (how: string) => count("Sky finished", user.id, headers, { ...about, how, spots, seconds: Math.round((Date.now() - from) / 1000) })
   let gotSomething = isNext
@@ -110,10 +111,10 @@ chat.post("/", async (c) => {
 })
 
 /** Sky says the cap is reached, as an answer, so the chat can show it the way it shows anything else Sky says. */
-function politeCap(language: "en" | "zh" | "es") {
+function politeCap(language: "en" | "zh" | "es", window: Awaited<ReturnType<typeof windowFor>>) {
   const lines: SkyEvent[] = [
     { type: "start", sample: false },
-    { type: "answer", text: capAnswer(language) },
+    { type: "answer", text: capAnswer(language, new Date(), window) },
     { type: "done" },
   ]
   return new Response(lines.map((event) => `${JSON.stringify(event)}\n`).join(""), {

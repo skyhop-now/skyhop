@@ -767,6 +767,7 @@ export const zh = {
   "You've used your free try with Sky. Get Plus or Premium to keep asking.": "你已經用掉 Sky 的免費體驗。升級到 Plus 或 Premium 就能繼續提問。",
   "You've reached this month's limit for Sky. It starts again next month, and Premium is unlimited within fair use.": "你已達到本月的 Sky 提問上限。下個月會重新計算，Premium 則在合理使用範圍內無上限。",
   "You've used a lot of Sky this month. That's still within fair use, and it starts again next month.": "你這個月已經用了不少 Sky。這仍在合理使用範圍內，下個月會重新計算。",
+  "You've used a lot of Sky this month. That's still within fair use, and it starts again on {date}.": "你這個月已經用了不少 Sky。這仍在合理使用範圍內，{date} 會重新計算。",
   "That's a lot of questions in one hour. Try again a little later.": "這一小時的提問次數太多了，請稍後再試。",
   "Too many free tries from this network today. Try again tomorrow.": "今天這個網路的免費體驗次數太多了，請明天再試。",
   "Confirm your email address to ask Sky.": "請先確認你的電子郵件地址，才能向 Sky 提問。",

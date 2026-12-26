@@ -771,6 +771,7 @@ export const es: Record<keyof typeof zh, string> = {
   "You've used your free try with Sky. Get Plus or Premium to keep asking.": "Ya usaste tu prueba gratis de Sky. Consigue Plus o Premium para seguir preguntando.",
   "You've reached this month's limit for Sky. It starts again next month, and Premium is unlimited within fair use.": "Llegaste al límite de Sky de este mes. Se reinicia el mes que viene, y Premium es ilimitado dentro de un uso razonable.",
   "You've used a lot of Sky this month. That's still within fair use, and it starts again next month.": "Has usado mucho Sky este mes. Sigue dentro de un uso razonable, y se reinicia el mes que viene.",
+  "You've used a lot of Sky this month. That's still within fair use, and it starts again on {date}.": "Has usado mucho Sky este mes. Sigue dentro de un uso razonable, y se reinicia el {date}.",
   "That's a lot of questions in one hour. Try again a little later.": "Son muchas preguntas para una hora. Inténtalo de nuevo un poco más tarde.",
   "Too many free tries from this network today. Try again tomorrow.": "Demasiadas pruebas gratis desde esta red hoy. Inténtalo de nuevo mañana.",
   "Confirm your email address to ask Sky.": "Confirma tu correo electrónico para preguntarle a Sky.",

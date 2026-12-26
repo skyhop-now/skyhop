@@ -1,7 +1,8 @@
-import { and, eq, sql } from "drizzle-orm"
+import { and, eq, gte, isNull, sql } from "drizzle-orm"
 import type { Plan } from "../shared/api.js"
 import type { Db } from "./db/client.js"
 import { skyCost } from "./db/schema.js"
+import { count } from "./metrics.js"
 import { lockUser } from "./session.js"
 import { today } from "./usage.js"
 
@@ -25,6 +26,9 @@ export const FAIR_USE = {
   capPremiumUntil2027: 25.75,
   capPremiumFrom2027: 28.95,
   plusOfPremium: 3 / 5,
+  /** Internal only: first time this window's cost crosses this, one server signal is sent. */
+  alertPlus: 5.75,
+  alertPremium: 9.5,
 } as const
 
 const NANOS = 1_000_000_000
@@ -37,9 +41,36 @@ export const nanosOf = (dollars: number) => Math.round(dollars * NANOS)
 
 export const monthOf = (now = new Date()) => today(now).slice(0, 7)
 
-/** When this calendar month's fair use starts again, as an ISO day. */
-export function resetsOn(now = new Date()) {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10)
+/** An allowance window: cost is counted under `key` from `start` until `end`, not including `end`. */
+export type CostWindow = { key: string; start: Date; end: Date }
+
+/** Subscriptions: the UTC calendar month, the same period Plus counts its questions in. */
+export function monthWindow(now = new Date()): CostWindow {
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))
+  return { key: monthOf(now), start, end }
+}
+
+/**
+ * A Trip Pass window. `orderId` is Polar's order id. Cost is counted from `start` until `end`.
+ * The PR that adds the pass calls this from `windowFor` for someone whose Plus comes only from the pass.
+ */
+export function passWindow(orderId: string, start: Date, end: Date): CostWindow {
+  return { key: `pass:${orderId}`, start, end }
+}
+
+/**
+ * Which bucket this person's fair use is counted in. Subscriptions stay on the UTC month.
+ * When the Trip Pass lands, change only this: if Plus comes from an unexpired pass and not from a subscription,
+ * look up the pass order whose [start, end) contains `now` and return `passWindow(...)`.
+ */
+export async function windowFor(_db: Db, _userId: string, now = new Date()): Promise<CostWindow> {
+  return monthWindow(now)
+}
+
+/** When this window starts again, as the UTC instant of `end`. The browser formats it in the person's own time zone. */
+export function resetsAt(window: CostWindow) {
+  return window.end.toISOString()
 }
 
 export function geminiPrices(now = new Date()) {
@@ -60,6 +91,12 @@ export function capOf(plan: Plan, now = new Date()) {
 export function warnOf(plan: Plan) {
   if (plan === "premium") return FAIR_USE.warnPremium
   if (plan === "plus") return FAIR_USE.warnPremium * FAIR_USE.plusOfPremium
+  return null
+}
+
+export function alertOf(plan: Plan | null) {
+  if (plan === "premium") return FAIR_USE.alertPremium
+  if (plan === "plus") return FAIR_USE.alertPlus
   return null
 }
 
@@ -84,63 +121,84 @@ export function mapsNanos(places: number, ratings: boolean) {
   return Math.round(places * perThousand * 1_000_000)
 }
 
-export async function costNanos(db: Db, userId: string, now = new Date()) {
+export async function costNanos(db: Db, userId: string, now = new Date(), window?: CostWindow) {
+  const key = (window ?? (await windowFor(db, userId, now))).key
   const [found] = await db
     .select({ nanos: skyCost.nanos })
     .from(skyCost)
-    .where(and(eq(skyCost.userId, userId), eq(skyCost.period, monthOf(now))))
+    .where(and(eq(skyCost.userId, userId), eq(skyCost.period, key)))
   return found?.nanos ?? 0
 }
 
+type CostWrite = {
+  now?: Date
+  plan?: Plan | null
+  window?: CostWindow
+  headers?: Headers | null
+}
+
 /**
- * Adds this answer's estimated cost. Locks the user first, then upserts the month's row, so two answers at once both
- * count and nothing is lost.
+ * Adds this answer's estimated cost. Locks the user first, then upserts the window's row, so two answers at once both
+ * count. If this increment first crosses the internal margin, the same transaction sets `margin_alerted_at`, and one
+ * PostHog event is sent after it commits.
  */
-export async function addCost(db: Db, userId: string, nanos: number, now = new Date()) {
+export async function addCost(db: Db, userId: string, nanos: number, write: CostWrite | Date = {}) {
   if (nanos <= 0) return
-  const period = monthOf(now)
+  const opts = write instanceof Date ? { now: write } : write
+  const now = opts.now ?? new Date()
+  const window = opts.window ?? (await windowFor(db, userId, now))
+  const plan = opts.plan ?? null
+  const alert = alertOf(plan)
+  let newly = false
   await db.transaction(async (tx) => {
     await lockUser(tx, userId)
     await tx
       .insert(skyCost)
-      .values({ userId, period, nanos })
+      .values({ userId, period: window.key, nanos })
       .onConflictDoUpdate({
         target: [skyCost.userId, skyCost.period],
         set: { nanos: sql`${skyCost.nanos} + ${nanos}`, updatedAt: now },
       })
+    if (alert === null) return
+    const marked = await tx
+      .update(skyCost)
+      .set({ marginAlertedAt: now })
+      .where(and(eq(skyCost.userId, userId), eq(skyCost.period, window.key), isNull(skyCost.marginAlertedAt), gte(skyCost.nanos, nanosOf(alert))))
+      .returning({ userId: skyCost.userId })
+    newly = marked.length > 0
   })
+  // After the commit, so a rolled-back increment never alerts, and a retry finds the marker already set.
+  if (newly) count("fair use margin", userId, opts.headers ?? null, { plan, period: window.key })
 }
 
-export async function fairUseOf(db: Db, userId: string, plan: Plan | null, now = new Date()) {
+export async function fairUseOf(db: Db, userId: string, plan: Plan | null, now = new Date(), window?: CostWindow) {
   if (plan !== "plus" && plan !== "premium") return null
+  const bucket = window ?? (await windowFor(db, userId, now))
   const cap = capOf(plan, now)!
   const warn = warnOf(plan)!
-  const used = (await costNanos(db, userId, now)) / NANOS
-  return { warn: used >= warn, capped: used >= cap, resets: resetsOn(now) }
+  const used = (await costNanos(db, userId, now, bucket)) / NANOS
+  return { warn: used >= warn, capped: used >= cap, resets: resetsAt(bucket) }
 }
 
 /** Whether a new question must wait. A leg of an answer already under way is never refused: that would cut it off. */
-export async function overCap(db: Db, userId: string, plan: Plan | null, now = new Date()) {
+export async function overCap(db: Db, userId: string, plan: Plan | null, now = new Date(), window?: CostWindow) {
   const cap = plan ? capOf(plan, now) : null
   if (cap === null) return false
-  return (await costNanos(db, userId, now)) / NANOS >= cap
+  const bucket = window ?? (await windowFor(db, userId, now))
+  return (await costNanos(db, userId, now, bucket)) / NANOS >= cap
 }
 
 const CAP_SAID = {
-  en: (date: string) =>
-    `You've reached this month's fair-use limit for Sky. It starts again on ${date}. You can keep planning on the map until then.`,
-  zh: (date: string) => `你已達到本月 Sky 的合理使用上限。${date} 會重新計算。在那之前，你仍可以在地圖上規劃行程。`,
-  es: (date: string) => `Llegaste al límite de uso razonable de Sky de este mes. Se reinicia el ${date}. Mientras tanto, puedes seguir planificando en el mapa.`,
+  en: (when: string) =>
+    `You've reached this month's fair-use limit for Sky. It starts again on ${when}. You can keep planning on the map until then.`,
+  zh: (when: string) => `你已達到本月 Sky 的合理使用上限。${when} 會重新計算。在那之前，你仍可以在地圖上規劃行程。`,
+  es: (when: string) => `Llegaste al límite de uso razonable de Sky de este mes. Se reinicia el ${when}. Mientras tanto, puedes seguir planificando en el mapa.`,
 }
 
-/** Sky's own words when the cap is reached, in the language of the question. */
-export function capAnswer(language: "en" | "zh" | "es", now = new Date()) {
-  const iso = resetsOn(now)
-  const date =
-    language === "zh"
-      ? `${iso.slice(0, 4)}年${Number(iso.slice(5, 7))}月${Number(iso.slice(8, 10))}日`
-      : language === "es"
-        ? new Date(`${iso}T00:00:00Z`).toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
-        : new Date(`${iso}T00:00:00Z`).toLocaleDateString("en", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
-  return CAP_SAID[language](date)
+/**
+ * Sky's own words when the cap is reached. The reset is the UTC instant; the browser replaces it with the person's
+ * own time zone and locale, so nobody is shown a bare UTC date.
+ */
+export function capAnswer(language: "en" | "zh" | "es", now = new Date(), window = monthWindow(now)) {
+  return CAP_SAID[language](resetsAt(window))
 }

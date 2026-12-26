@@ -335,7 +335,7 @@ describe("getting a plan", () => {
   test("ends at its time, at once", async () => {
     const endsAt = new Date(Date.now() + 60_000)
     await give(who, "premium", endsAt)
-    expect((await getMe(who)).access).toEqual({ plan: "premium", endsAt: endsAt.toISOString(), renewsAt: null, paid: false, trips: 100, people: 10, maps: "google", ratings: true, sky: null, mustConfirm: false, fairUse: { warn: false, capped: false, resets: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)).toISOString().slice(0, 10) } })
+    expect((await getMe(who)).access).toEqual({ plan: "premium", endsAt: endsAt.toISOString(), renewsAt: null, paid: false, trips: 100, people: 10, maps: "google", ratings: true, sky: null, mustConfirm: false, fairUse: { warn: false, capped: false, resets: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)).toISOString() } })
     await give(who, "premium", new Date(Date.now() - 1000))
     expect((await getMe(who)).access).toMatchObject({ plan: "free", endsAt: null, trips: 1, people: 0 })
     await ok(who.post("/itineraries", { id: uid(), name: "New" }), 201)

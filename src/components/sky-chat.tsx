@@ -8,6 +8,7 @@ import { t, tr, type Message } from "@/lib/i18n"
 import { errorText, sendConfirmation } from "@/lib/api"
 import { refreshAccess, useAccess } from "@/lib/library"
 import { seePlans } from "@/lib/plans"
+import { formatReset, withLocalReset } from "@/lib/fair-use"
 import { formatPrice } from "@/lib/hotels"
 import { priceNow, saysMissing, type Turn } from "@/lib/sky-chat"
 
@@ -87,7 +88,7 @@ function TurnView({ turn, step, sky }: { turn: Turn; step: Message | null; sky: 
           </p>
         )}
       </div>
-      {answer && <p className="wrap-anywhere whitespace-pre-wrap">{answer}</p>}
+      {answer && <p className="wrap-anywhere whitespace-pre-wrap">{withLocalReset(answer, access?.fairUse?.resets)}</p>}
       {spots.length > 0 && (
         <ul aria-label={t("Places Sky found")} className="flex flex-wrap gap-1.5">
           {spots.map((s) => {
@@ -156,7 +157,7 @@ function TurnView({ turn, step, sky }: { turn: Turn; step: Message | null; sky: 
         </div>
       )}
       {!step && isLast && access?.fairUse?.warn && !access.fairUse.capped && (
-        <p className="text-xs text-muted-foreground">{t("You've used a lot of Sky this month. That's still within fair use, and it starts again next month.")}</p>
+        <p className="text-xs text-muted-foreground">{t("You've used a lot of Sky this month. That's still within fair use, and it starts again on {date}.", { date: formatReset(access!.fairUse!.resets) })}</p>
       )}
     </div>
   )

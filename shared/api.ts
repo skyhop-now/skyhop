@@ -519,7 +519,8 @@ export type Access = {
   mustConfirm: boolean
   /**
    * Monthly fair use of Sky, for Plus and Premium. Null when it doesn't apply.
-   * `warn` once this month's estimated cost is high; `capped` once the hard cap is reached. `resets` is when the month starts again.
+   * `warn` once this window's estimated cost is high; `capped` once the hard cap is reached.
+   * `resets` is the UTC instant the allowance starts again. The browser formats it in the person's own time zone.
    */
   fairUse: { warn: boolean; capped: boolean; resets: string } | null
 }

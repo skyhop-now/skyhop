@@ -5,8 +5,8 @@
 import { sql } from "drizzle-orm"
 import { beforeAll, describe, expect, it } from "vitest"
 import type { Tx } from "../server/db/client.js"
-import { addCost, costNanos } from "../server/cost.js"
-import { user } from "../server/db/schema.js"
+import { addCost, costNanos, nanosOf } from "../server/cost.js"
+import { subscription, user } from "../server/db/schema.js"
 import type { FullItinerary } from "../shared/api.js"
 import { PASSWORD, aDay, aLeg, aPlace, browser, contents, dayOf, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, read, refused, signUp, uid, type TestApp } from "./helpers.js"
 
@@ -150,6 +150,15 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("on real Postgres", () => {
     await Promise.all(Array.from({ length: 20 }, () => addCost(t.db, who.id, 1000)))
     expect(await costNanos(t.db, who.id)).toBe(20_000)
     expect(await count(sql`select count(*) n from sky_cost where user_id = ${who.id}`)).toBe(1)
+  })
+
+  it("marks the internal margin once when overlapping answers cross it", async () => {
+    const who = await signUp(t)
+    await t.db.insert(subscription).values({ userId: who.id, plan: "premium" })
+    await addCost(t.db, who.id, nanosOf(9.4), { plan: "premium" })
+    await Promise.all(Array.from({ length: 20 }, () => addCost(t.db, who.id, nanosOf(0.02), { plan: "premium" })))
+    expect(await costNanos(t.db, who.id)).toBe(nanosOf(9.4) + 20 * nanosOf(0.02))
+    expect(await count(sql`select count(*) n from sky_cost where user_id = ${who.id} and margin_alerted_at is not null`)).toBe(1)
   })
 
   it("deletes everything someone had with their account, and nothing of anyone else's", async () => {
