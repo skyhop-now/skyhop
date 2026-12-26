@@ -6,7 +6,7 @@ import { sql } from "drizzle-orm"
 import { beforeAll, describe, expect, it } from "vitest"
 import type { Tx } from "../server/db/client.js"
 import { user } from "../server/db/schema.js"
-import type { FullItinerary } from "../shared/api.js"
+import { LIMITS, type FullItinerary } from "../shared/api.js"
 import { PASSWORD, aDay, aLeg, aPlace, browser, contents, dayOf, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, read, refused, signUp, uid, type TestApp } from "./helpers.js"
 
 const times = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i))
@@ -158,5 +158,37 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("on real Postgres", () => {
       expect(await count(sql`select count(*) n from ${sql.identifier(table)} where itinerary_id = ${mine.id}`), table).toBe(0)
     }
     expect(contents(await read(other, theirs.id))).toEqual(fullTrip())
+  })
+
+  it("lets only as many people join with a code as fit, when they try at once", async () => {
+    const host = await signUp(t)
+    const { id } = await newItinerary(host, fullTrip())
+    const { code } = await ok<{ code: string }>(host.post("/invitations/code", { itineraryId: id }))
+    const guests = await Promise.all(times(LIMITS.people + 3, () => signUp(t)))
+    const answers = await Promise.all(guests.map((guest) => guest.post("/invitations/code/join", { code })))
+    expect(answers.filter((r) => r.status === 204)).toHaveLength(LIMITS.people - 1)
+    expect(answers.filter((r) => r.status === 422)).toHaveLength(4)
+    const inside = await Promise.all(guests.map(async (guest) => (await list(guest)).itineraries.some((trip) => trip.id === id)))
+    expect(inside.filter(Boolean)).toHaveLength(LIMITS.people - 1)
+  })
+
+  it("joins a trip once when the same person uses the code twice at once", async () => {
+    const [host, guest] = [await signUp(t), await signUp(t)]
+    const { id } = await newItinerary(host, fullTrip())
+    const { code } = await ok<{ code: string }>(host.post("/invitations/code", { itineraryId: id }))
+    const answers = await Promise.all([guest.post("/invitations/code/join", { code }), guest.post("/invitations/code/join", { code })])
+    expect(answers.map((r) => r.status)).toEqual([204, 204])
+    expect((await list(guest)).itineraries.filter((trip) => trip.id === id)).toHaveLength(1)
+  })
+
+  it("never leaves someone in a trip after its host stops sharing, even if they join at that moment", async () => {
+    const [host, guest] = [await signUp(t), await signUp(t)]
+    const { id } = await newItinerary(host, fullTrip())
+    const { code } = await ok<{ code: string }>(host.post("/invitations/code", { itineraryId: id }))
+    const [joined] = await Promise.all([guest.post("/invitations/code/join", { code }), host.del(`/itineraries/${id}/people`)])
+    expect([204, 404]).toContain(joined.status)
+    await refused(guest.get(`/itineraries/${id}`), 404)
+    expect((await list(guest)).itineraries.some((trip) => trip.id === id)).toBe(false)
+    expect((await list(host)).itineraries[0].role).toBeUndefined()
   })
 })

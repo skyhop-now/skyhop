@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm"
 import { beforeAll, beforeEach, expect, test } from "vitest"
 import { FIRST_DISPLAY, LIMITS, type FoundPerson, type InvitationList, type ItineraryVersion, type JoinCode, type MemberList } from "../shared/api.js"
 import { joinCode, presence, user } from "../server/db/schema.js"
-import { aCategory, aPlace, contents, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, PASSWORD, PNG, read, refused, signUp, uid, type Person, type TestApp } from "./helpers.js"
+import { aCategory, aPlace, browser, contents, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, PASSWORD, PNG, read, refused, signUp, uid, type Person, type TestApp } from "./helpers.js"
 
 let t: TestApp
 let host: Person
@@ -256,6 +256,21 @@ const codeOf = (who: Person) => ok<JoinCode>(who.post("/invitations/code", { iti
 const look = (who: Person, code: string) => who.post("/invitations/code/look", { code })
 const joinWith = (who: Person, code: string) => who.post("/invitations/code/join", { code })
 
+test("someone signed out can look at a code, and still can't join or open the trip", async () => {
+  const { code } = await codeOf(host)
+  const visitor = browser(t)
+  expect(await ok(visitor.post("/invitations/code/look", { code }))).toMatchObject({ id, name: "Trip", people: [{ name: "Test person" }] })
+  await refused(visitor.post("/invitations/code/join", { code }), 401)
+  await refused(visitor.get(`/itineraries/${id}`), 401)
+  await refused(visitor.post("/invitations/code/join", { itineraryId: id }), 401)
+})
+
+test("joining needs the code: a trip id alone isn't enough", async () => {
+  await codeOf(host)
+  await refused(guest.post("/invitations/code/join", { itineraryId: id }), 400)
+  await refused(guest.get(`/itineraries/${id}`), 404)
+})
+
 test("a code lets someone in who wasn't invited", async () => {
   const { code, endsAt } = await codeOf(host)
   expect(code).toMatch(/^[2-9A-HJ-NP-Z]{6}$/)
@@ -288,6 +303,7 @@ test("a code that ended doesn't work, and makes place for another", async () => 
   await t.db.update(joinCode).set({ endsAt: new Date(Date.now() - 1000) }).where(eq(joinCode.itineraryId, id))
   await refused(look(guest, code), 404)
   await refused(joinWith(guest, code), 404)
+  expect(await (await look(guest, code)).json()).toMatchObject({ error: { message: "This invite has expired or was taken back." } })
   expect((await list(host)).itineraries[0].role).toBeUndefined()
   expect((await codeOf(host)).code).not.toBe(code)
 })

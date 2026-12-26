@@ -10,6 +10,7 @@ import type { Person, Whom } from "@shared/api"
 import { errorText, findPerson } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import { getCode, inviteTo } from "@/lib/library"
+import { inviteLink } from "@/lib/invite"
 
 /** Wait until they pause, so "ana@example.co" isn't looked up on the way to ".com". */
 const PAUSE_MS = 300
@@ -124,9 +125,14 @@ function Code() {
         )}
       </div>
       {code ? (
-        <Button type="button" variant="ghost" size="icon-sm" className="-ml-2" aria-label={t(state === "copied" ? "Copied" : "Copy Code")} title={t(state === "copied" ? "Copied" : "Copy Code")} onClick={() => void copy(code)}>
-          {state === "copied" ? <CheckIcon /> : <CopyIcon />}
-        </Button>
+        <>
+          <Button type="button" variant="ghost" size="icon-sm" className="-ml-2" aria-label={t(state === "copied" ? "Copied" : "Copy Code")} title={t(state === "copied" ? "Copied" : "Copy Code")} onClick={() => void copy(code)}>
+            {state === "copied" ? <CheckIcon /> : <CopyIcon />}
+          </Button>
+          <Button type="button" variant="outline" className="ml-auto" onClick={() => void copy(inviteLink(code))}>
+            {t("Copy Link")}
+          </Button>
+        </>
       ) : (
         <Button type="button" variant="outline" className="ml-auto" aria-disabled={state === "making"} onClick={() => void make()}>
           {t("Create Code")}

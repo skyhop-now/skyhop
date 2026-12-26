@@ -8,7 +8,7 @@ import { authConfig } from "./auth.js"
 import { startMacSignIn } from "./mac.js"
 import { metricsConfig } from "./metrics.js"
 import { sellsPlans } from "./plans.js"
-import { requireUser, sameOrigin } from "./session.js"
+import { optionalUser, requireUser, sameOrigin } from "./session.js"
 import { avatars } from "./routes/avatars.js"
 import { chat } from "./routes/chat.js"
 import { invitations } from "./routes/invitations.js"
@@ -44,7 +44,13 @@ export function createApp({ db, auth }: Deps) {
 
   app.use("/me/*", sameOrigin, requireUser)
   app.use("/itineraries/*", sameOrigin, requireUser)
-  app.use("/invitations/*", sameOrigin, requireUser)
+  app.use("/invitations/*", sameOrigin)
+  // Looking at a code is how a signed-out person sees the trip they're invited to. Joining still needs an account.
+  app.use("/invitations/code/look", optionalUser)
+  app.use("/invitations/*", async (c, next) => {
+    if (c.req.method === "POST" && c.req.path.endsWith("/invitations/code/look")) return next()
+    return requireUser(c, next)
+  })
   app.use("/avatars/*", requireUser)
   app.use("/chat", sameOrigin, requireUser)
   app.route("/chat", chat)

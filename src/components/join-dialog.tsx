@@ -40,7 +40,7 @@ export function JoinDialog({ open, onOpenChange, onJoin }: { open: boolean; onOp
       if (latest.current !== next) return
       // Offline, or too many wrong ones: the code itself may be right.
       if (!(e instanceof ApiRequestError) || e.status !== 404) return void toast.error(t("Couldn't join the itinerary"), { description: errorText(e) })
-      setError(t("No itinerary has this code."))
+      setError(t("This invite has expired or was taken back."))
       if (!stillness()) slots.current?.animate({ transform: [0, -8, 7, -5, 4, -2, 0].map((x) => `translateX(${x}px)`) }, { duration: 420, easing: "ease-out" })
     }
   }

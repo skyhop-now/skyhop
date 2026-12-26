@@ -70,7 +70,6 @@ const outside: Call[] = [
   ["POST", "/invitations/some-id/accept"],
   ["DELETE", "/invitations/some-id"],
   ["POST", "/invitations/code", { itineraryId: "some-id" }],
-  ["POST", "/invitations/code/look", { code: "ABC234" }],
   ["POST", "/invitations/code/join", { code: "ABC234" }],
   ["GET", "/stays?lat=1&lng=1&in=2099-01-01&out=2099-01-02"],
   ["POST", "/itineraries", { id: "new", name: null }],
@@ -80,6 +79,11 @@ const label = ([method, url]: Call) => `${method} ${url}`
 describe("who may use it", () => {
   test.each([...outside, ...inside("some-id")].map((c) => [label(c), c] as const))("signed out: %s", async (_, call) => {
     await refused(browser(t).send(...call), 401)
+  })
+
+  test("signed out: looking at a code is allowed, joining is not", async () => {
+    await refused(browser(t).post("/invitations/code/look", { code: "ABC234" }), 404)
+    await refused(browser(t).post("/invitations/code/join", { code: "ABC234" }), 401)
   })
 
   test.each(inside("ID").map((c, i) => [label(c), i] as const))("someone else's: %s", async (_, i) => {
@@ -116,6 +120,7 @@ describe("who may use it", () => {
     // A form can send this without asking the browser first.
     await refused(owner.send("POST", "/itineraries", JSON.stringify({ id: uid(), name: "x" }), { Origin: "null", "Content-Type": "text/plain" }), 403)
     expect(contents(await read(owner, id))).toEqual(fullTrip())
+    await refused(browser(t).send("POST", "/invitations/code/look", { code: "ABC234" }, { Origin: "https://evil.example" }), 403)
     // The same site is fine.
     expect((await owner.send("GET", "/me", undefined, { Origin: ORIGIN })).status).toBe(200)
   })

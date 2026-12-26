@@ -8,6 +8,9 @@ import { ConfirmPanel } from "./confirm-panel"
 import { ForgotForm, ResetForm } from "./password-forms"
 import { keepStarter, readStarter } from "@/lib/starter"
 import { enterApp, keepPurchase, readPurchase } from "@/lib/purchase"
+import { inviteFrom, keepInvite, readInvite } from "@/lib/invite"
+import { ApiRequestError, errorText, lookAtCode } from "@/lib/api"
+import type { Invitation } from "@shared/api"
 import { DaySky, SunsetSky } from "./skies"
 import { msg, t, useLang } from "@/lib/i18n"
 
@@ -30,13 +33,27 @@ function readProblem() {
   return msg("Couldn't sign you in. Try again.")
 }
 const problem = readProblem()
+
+function inviteNotice(preview: Invitation | null, problem?: string) {
+  if (problem) return problem
+  if (!preview) return undefined
+  const host = preview.people[0]?.name
+  const trip = preview.name
+  if (trip && host) return t("You're invited to “{trip}” by {name}.", { trip, name: host })
+  if (host) return t("You're invited by {name}.", { name: host })
+  return t("You're invited to a trip.")
+}
 // Google and Apple come back without it, and it's still kept then. Coming here any other way starts afresh.
 const starter = readStarter(params.get("to"))
 if (starter || !params.has("error")) keepStarter(starter)
 const purchase = readPurchase(params.get("plan"))
 if (purchase || !params.has("error")) keepPurchase(purchase)
-// Shown once, not again after a reload.
-if (problem) history.replaceState(null, "", location.pathname + location.hash)
+const fromUrl = readInvite(params.get("invite"))
+if (fromUrl) keepInvite(fromUrl)
+else if (!params.has("error") && !confirmToken && !resetToken) keepInvite(null)
+const invite = fromUrl ?? (params.has("error") || confirmToken || resetToken ? inviteFrom(params) : null)
+// Shown once, not again after a reload. The invite stays in the address so Google and Apple can come back to it.
+if (problem) history.replaceState(null, "", location.pathname + (invite ? `?invite=${invite}` : "") + location.hash)
 
 const watch = (changed: () => void) => {
   addEventListener("hashchange", changed)
@@ -45,7 +62,7 @@ const watch = (changed: () => void) => {
 const readMode = (): Mode => {
   const hash = location.hash.slice(1)
   if (hash === "signup" || hash === "forgot" || hash === "login") return hash
-  return resetToken ? "reset" : confirmToken ? "confirm" : "login"
+  return resetToken ? "reset" : confirmToken ? "confirm" : invite ? "signup" : "login"
 }
 
 /**
@@ -59,6 +76,8 @@ export function Login() {
   const [config, setConfig] = useState<Config | null>(null)
   const [email, setEmail] = useState("")
   const [changed, setChanged] = useState(false)
+  const [preview, setPreview] = useState<Invitation | null>(null)
+  const [inviteProblem, setInviteProblem] = useState<string>()
   const mode = asked === "forgot" && !config?.passwordReset ? "login" : asked
   const signup = mode === "signup"
   const panel = useRef<HTMLDivElement>(null)
@@ -75,6 +94,12 @@ export function Login() {
 
   useEffect(() => {
     getConfig().then(setConfig, () => {}) // Without it, the buttons ask again when they're used.
+    if (invite) {
+      lookAtCode(invite).then(setPreview, (e: unknown) => {
+        setInviteProblem(e instanceof ApiRequestError ? errorText(e) : t("This invite has expired or was taken back."))
+        if (!(e instanceof ApiRequestError && e.status === 0)) keepInvite(null)
+      })
+    }
     // Already signed in. Someone with a link from an email still gets to use it.
     if (!resetToken && !confirmToken) authClient.getSession().then(({ data }) => data && enterApp(), () => {})
     // Back from Google or the planner shows this page as it was left, still busy.
@@ -90,12 +115,23 @@ export function Login() {
         config={config}
         email={email}
         onEmailChange={setEmail}
-        notice={changed ? t("Your password is changed. Log in with the new one.") : undefined}
+        notice={changed ? t("Your password is changed. Log in with the new one.") : inviteNotice(preview, inviteProblem)}
         problem={problem && t(problem)}
         onContinue={enterApp}
+        invited={!!invite && !inviteProblem}
       />
     ),
-    signup: <LoginForm mode="signup" config={config} email={email} onEmailChange={setEmail} onContinue={enterApp} />,
+    signup: (
+      <LoginForm
+        mode="signup"
+        config={config}
+        email={email}
+        onEmailChange={setEmail}
+        notice={inviteNotice(preview, inviteProblem)}
+        onContinue={enterApp}
+        invited={!!invite && !inviteProblem}
+      />
+    ),
     forgot: config?.passwordReset && <ForgotForm email={email} onEmailChange={setEmail} />,
     confirm: confirmToken && <ConfirmPanel token={confirmToken} />,
     reset: resetToken && (

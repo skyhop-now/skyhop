@@ -57,11 +57,21 @@ async function describe(tx: Tx, ids: string[]): Promise<Invitation[]> {
   return list
 }
 
-/** Joins it, unless they're in it or it's theirs. Whoever wasn't invited needs a free place. Says whether they're new in it. */
-async function join(tx: Tx, itineraryId: string, userId: string) {
+const goneInvite = () => new ApiFailure("not_found", "This invite has expired or was taken back.")
+
+/**
+ * Joins it, unless they're in it or it's theirs. Whoever wasn't invited needs a free place. Says whether they're new in it.
+ * Locks the host, then the trip, then the joiner, the same order as changing() and syncPlan.
+ */
+async function join(tx: Tx, itineraryId: string, userId: string, stillGood?: (tx: Tx) => Promise<void>) {
   const mine = and(eq(member.itineraryId, itineraryId), eq(member.userId, userId))
+  const [found] = await tx.select({ hostId: itinerary.userId }).from(itinerary).where(eq(itinerary.id, itineraryId))
+  if (!found) throw notFound("itinerary")
+  await lockUser(tx, found.hostId)
   const [trip] = await tx.select({ hostId: itinerary.userId }).from(itinerary).where(eq(itinerary.id, itineraryId)).for("update")
   if (!trip) throw notFound("itinerary")
+  if (userId !== trip.hostId) await lockUser(tx, userId)
+  if (stillGood) await stillGood(tx)
   const [there] = await tx.select({ joinedAt: member.joinedAt }).from(member).where(mine)
   if (trip.hostId === userId || there?.joinedAt) return false
   const [{ used }] = await tx.select({ used: count() }).from(itinerary).where(theirs(tx, userId))
@@ -142,10 +152,10 @@ invitations.post("/:id/accept", async (c) => {
   if (!id.success) throw notFound("invitation")
   const userId = c.var.user.id
   const joined = await c.var.db.transaction(async (tx) => {
-    await lockUser(tx, userId)
-    const [invited] = await tx.select({ id: member.userId }).from(member).where(and(eq(member.itineraryId, id.data), eq(member.userId, userId)))
-    if (!invited) throw notFound("invitation")
-    return join(tx, id.data, userId)
+    return join(tx, id.data, userId, async (inner) => {
+      const [invited] = await inner.select({ id: member.userId }).from(member).where(and(eq(member.itineraryId, id.data), eq(member.userId, userId)))
+      if (!invited) throw notFound("invitation")
+    })
   })
   if (joined) afterwards(signal(c.var.db, id.data, userId))
   return c.body(null, 204)
@@ -202,33 +212,43 @@ invitations.post("/code", async (c) => {
 
 /** The itinerary a code is for. Every try counts before it's checked, so many at once don't get past the limit; a right one is given back. */
 async function tripWith(c: Context<Env>, code: string) {
-  const { db, user: who } = c.var
+  const { db } = c.var
+  const who = c.var.user as typeof c.var.user | undefined
   const counters = [
-    { counter: { key: `join-code:${who.id}`, period: today(), userId: who.id }, max: WRONG_EACH },
+    ...(who ? [{ counter: { key: `join-code:${who.id}`, period: today(), userId: who.id }, max: WRONG_EACH }] : []),
     { counter: networkCounter("join-code-network", ipOf(c)), max: WRONG_NETWORK },
   ].flatMap(({ counter, max }) => (counter ? [{ counter, max }] : []))
   for (const { counter, max } of counters) if (!(await countOne(db, counter, max))) throw new ApiFailure("limit_reached", "Too many wrong codes today. Try again tomorrow.")
   const [found] = await db.select({ id: joinCode.itineraryId }).from(joinCode).where(and(eq(joinCode.code, code), isValid()))
-  if (!found) throw notFound("code")
+  if (!found) throw goneInvite()
   for (const { counter } of counters) await uncountOne(db, counter)
   return found.id
+}
+
+/** The code still opens this itinerary, after the host and the trip are locked. */
+async function stillOpen(tx: Tx, itineraryId: string, code: string) {
+  const [found] = await tx.select({ id: joinCode.itineraryId }).from(joinCode).where(and(eq(joinCode.itineraryId, itineraryId), eq(joinCode.code, code), isValid()))
+  if (!found) throw goneInvite()
 }
 
 invitations.post("/code/look", async (c) => {
   const { code } = await body(c, UseCode)
   const id = await tripWith(c, code)
   const [found] = await c.var.db.transaction((tx) => describe(tx, [id]), { isolationLevel: "repeatable read", accessMode: "read only" })
-  if (!found) throw notFound("code")
+  if (!found) throw goneInvite()
   return c.json(found satisfies Invitation)
 })
 
 invitations.post("/code/join", async (c) => {
   const { code } = await body(c, UseCode)
   const id = await tripWith(c, code)
-  const joined = await c.var.db.transaction(async (tx) => {
-    await lockUser(tx, c.var.user.id)
-    return join(tx, id, c.var.user.id)
-  })
+  let joined = false
+  try {
+    joined = await c.var.db.transaction((tx) => join(tx, id, c.var.user.id, (inner) => stillOpen(inner, id, code)))
+  } catch (e) {
+    if (e instanceof ApiFailure && e.code === "not_found") throw goneInvite()
+    throw e
+  }
   if (joined) afterwards(signal(c.var.db, id, c.var.user.id))
   return c.body(null, 204)
 })
