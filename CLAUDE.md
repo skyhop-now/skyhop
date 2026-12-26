@@ -396,10 +396,10 @@ Update this part when it changes.
 
 - **Plans are on and on sale** since December 23, 2026. Buying, cancelling and deleting the account were tried in Polar's sandbox, not yet with a real card.
 - **PostHog is live** since December 23, 2026. Its dashboard "SkyHop - Growth" has the path to paying, who comes back, where people come from and what Gemini costs.
-- **The Mac app doesn't know about plans yet.** It still uses Google Maps for everyone, and from Sky it gets a 403 `unconfirmed` with no button to send the email again.
+- **The Mac app's plan rules are on the branch `cursor/mac-plan-parity-bc61` in `skyhop-now/skyhop-mac`, not in an installed build yet.** That client follows `GET /me` `access`: Free gets OpenStreetMap with no Google ratings or photos, Sky's 403 `unconfirmed` shows the confirm-email prompt with Send Email Again, and Free keeps one saved trip. The installed Mac app still uses Google Maps for everyone until that ships. Sharing, invitations and live updates are still only on the website.
 - **Every download button says "Coming Soon!"**, also the Mac's: its installer is in a private repo and Apple hasn't checked it yet. The old link and install steps are in the git history of `src/landing/download.tsx`.
 - **Pushing changes at once is on `main`** since December 25, 2026, for Premium and for everyone who pays in a Premium host's trip. It only works once the two `SKYHOP_SUPABASE_…` settings are in Vercel, and it hasn't been seen working against the real Supabase project yet: try it with two browsers. The pricing page promises it since December 26, 2026 ("Instant updates"), invitations included, so it has to work. Next: private channels instead of public ones.
-- **The new split of the plans is built on the branch `tiers`, not on `main` yet**, as of December 26, 2026: one saved trip on Free, free guests, 5 or 10 people by the host's plan, OpenStreetMap on Free, 3 days from Sky on Free, and a confirmed email address before Sky. Not tested against real Google, real Resend or the real Supabase project. Accounts from before it aren't asked to confirm.
+- **The new split of the plans is on `main`** since PR #17: one saved trip on Free, free guests, 5 or 10 people by the host's plan, OpenStreetMap on Free, 3 days from Sky on Free, and a confirmed email address before Sky. Not tested against real Google, real Resend or the real Supabase project. Accounts from before it aren't asked to confirm.
 
 ## For AI agents
 
