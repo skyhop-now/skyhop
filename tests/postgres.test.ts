@@ -2,12 +2,12 @@
  * What only a real Postgres shows: requests that overlap, and rows that go when their owner does.
  * TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres npx vitest run tests/postgres.test.ts
  */
-import { sql } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { beforeAll, describe, expect, it } from "vitest"
 import type { Tx } from "../server/db/client.js"
-import { user } from "../server/db/schema.js"
-import type { FullItinerary } from "../shared/api.js"
-import { PASSWORD, aDay, aLeg, aPlace, browser, contents, dayOf, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, read, refused, signUp, uid, type TestApp } from "./helpers.js"
+import { subscription, user } from "../server/db/schema.js"
+import type { FullItinerary, JoinCode } from "../shared/api.js"
+import { PASSWORD, aDay, aLeg, aPlace, browser, contents, dayOf, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, pause, read, refused, signUp, uid, type Person, type TestApp } from "./helpers.js"
 
 const times = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i))
 
@@ -158,5 +158,124 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("on real Postgres", () => {
       expect(await count(sql`select count(*) n from ${sql.identifier(table)} where itinerary_id = ${mine.id}`), table).toBe(0)
     }
     expect(contents(await read(other, theirs.id))).toEqual(fullTrip())
+  })
+
+  it("refuses a join that waited while the host's plan ended", async () => {
+    const was = process.env.SKYHOP_PLANS
+    process.env.SKYHOP_PLANS = "on"
+    try {
+      const host = await signUp(t)
+      await t.db.insert(subscription).values({ userId: host.id, plan: "plus" })
+      const { id } = await newItinerary(host)
+      const invited = await signUp(t)
+      const coded = await signUp(t)
+      await gone(host.post("/invitations", { itineraryId: id, email: invited.email }))
+      const { code } = await ok<JoinCode>(host.post("/invitations/code", { itineraryId: id }))
+
+      const waitingOnLock = async () =>
+        (await count(sql`select count(*) n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)) > 0
+
+      /** Holds the host's row as syncPlan does, ends the plan, then lets the join go. */
+      const whilePlanEnds = async (joining: Promise<Response>, end: (tx: Tx) => Promise<unknown>) => {
+        let release!: () => void
+        const held = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        let locked!: () => void
+        const ready = new Promise<void>((resolve) => {
+          locked = resolve
+        })
+        const ending = t.db.transaction(async (tx) => {
+          await tx.select({ id: user.id }).from(user).where(eq(user.id, host.id)).for("no key update")
+          locked()
+          await held
+          await end(tx)
+        })
+        await ready
+        let done = false
+        const answer = joining.then((res) => {
+          done = true
+          return res
+        })
+        const started = Date.now()
+        while (!done && Date.now() - started < 2_000) {
+          if (await waitingOnLock()) break
+          await pause(20)
+        }
+        // Without the host's lock the join would finish here, still seeing the old plan.
+        expect(done).toBe(false)
+        release()
+        await ending
+        return answer
+      }
+
+      await refused(
+        whilePlanEnds(invited.post(`/invitations/${id}/accept`, {}), (tx) => tx.delete(subscription).where(eq(subscription.userId, host.id))),
+        422,
+      )
+      expect((await list(invited)).itineraries).toEqual([])
+
+      await t.db.insert(subscription).values({ userId: host.id, plan: "plus" })
+      await refused(
+        whilePlanEnds(coded.post("/invitations/code/join", { code }), (tx) => tx.delete(subscription).where(eq(subscription.userId, host.id))),
+        422,
+      )
+      expect((await list(coded)).itineraries).toEqual([])
+    } finally {
+      if (was === undefined) delete process.env.SKYHOP_PLANS
+      else process.env.SKYHOP_PLANS = was
+    }
+  })
+
+  it("refuses a join that waited while the host went from Premium to Plus and the trip was full", async () => {
+    const was = process.env.SKYHOP_PLANS
+    process.env.SKYHOP_PLANS = "on"
+    try {
+      const host = await signUp(t)
+      await t.db.insert(subscription).values({ userId: host.id, plan: "premium" })
+      const { id } = await newItinerary(host)
+      const guests: Person[] = []
+      for (let i = 0; i < 4; i++) {
+        guests.push(await signUp(t))
+        await gone(host.post("/invitations", { itineraryId: id, email: guests[i].email }))
+        await gone(guests[i].post(`/invitations/${id}/accept`, {}))
+      }
+      const late = await signUp(t)
+      await gone(host.post("/invitations", { itineraryId: id, email: late.email }))
+
+      let release!: () => void
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let locked!: () => void
+      const ready = new Promise<void>((resolve) => {
+        locked = resolve
+      })
+      const ending = t.db.transaction(async (tx) => {
+        await tx.select({ id: user.id }).from(user).where(eq(user.id, host.id)).for("no key update")
+        locked()
+        await held
+        await tx.update(subscription).set({ plan: "plus" }).where(eq(subscription.userId, host.id))
+      })
+      await ready
+      let done = false
+      const joining = late.post(`/invitations/${id}/accept`, {}).then((res) => {
+        done = true
+        return res
+      })
+      const started = Date.now()
+      while (!done && Date.now() - started < 2_000) {
+        if ((await count(sql`select count(*) n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)) > 0) break
+        await pause(20)
+      }
+      expect(done).toBe(false)
+      release()
+      await ending
+      await refused(joining, 422)
+      expect((await list(late)).itineraries).toEqual([])
+    } finally {
+      if (was === undefined) delete process.env.SKYHOP_PLANS
+      else process.env.SKYHOP_PLANS = was
+    }
   })
 })

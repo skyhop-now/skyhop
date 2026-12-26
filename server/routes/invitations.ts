@@ -8,7 +8,7 @@ import { category, itinerary, joinCode, member, user } from "../db/schema.js"
 import { afterwards, ApiFailure, body, ipOf, notFound, type Env } from "../http.js"
 import { inboxFor, signal, tell } from "../live.js"
 import { theirs, toPerson } from "../members.js"
-import { hearsAtOnce, needHosting, needPlaceWith, networkCounter } from "../plans.js"
+import { hearsAtOnce, needChangeable, needHosting, needPlaceWith, networkCounter } from "../plans.js"
 import { lockUser } from "../session.js"
 import { touch } from "./itineraries.js"
 import { countOne, dailyLimit, DAY_MS, today, uncountOne } from "../usage.js"
@@ -57,16 +57,31 @@ async function describe(tx: Tx, ids: string[]): Promise<Invitation[]> {
   return list
 }
 
+/**
+ * Same order as changing() and syncPlan: the host's row, then the trip, then the joiner.
+ * The host is read first without a lock, as changing() does: a trip's host never changes.
+ */
+async function lockForJoin(tx: Tx, itineraryId: string, userId: string, missing: "itinerary" | "invitation" = "itinerary") {
+  const [seen] = await tx.select({ hostId: itinerary.userId }).from(itinerary).where(eq(itinerary.id, itineraryId))
+  if (!seen) throw notFound(missing)
+  await lockUser(tx, seen.hostId)
+  const [trip] = await tx.select({ hostId: itinerary.userId }).from(itinerary).where(eq(itinerary.id, itineraryId)).for("update")
+  if (!trip) throw notFound(missing)
+  if (userId !== trip.hostId) await lockUser(tx, userId)
+  return trip
+}
+
 /** Joins it, unless they're in it or it's theirs. Whoever wasn't invited needs a free place. Says whether they're new in it. */
 async function join(tx: Tx, itineraryId: string, userId: string) {
   const mine = and(eq(member.itineraryId, itineraryId), eq(member.userId, userId))
-  const [trip] = await tx.select({ hostId: itinerary.userId }).from(itinerary).where(eq(itinerary.id, itineraryId)).for("update")
-  if (!trip) throw notFound("itinerary")
+  const trip = await lockForJoin(tx, itineraryId, userId)
   const [there] = await tx.select({ joinedAt: member.joinedAt }).from(member).where(mine)
   if (trip.hostId === userId || there?.joinedAt) return false
   const [{ used }] = await tx.select({ used: count() }).from(itinerary).where(theirs(tx, userId))
   if (used >= LIMITS.itineraries) throw new ApiFailure("limit_reached", `You can have up to ${LIMITS.itineraries} itineraries.`)
+  // After the locks, so a plan that ended while this waited is the one that counts.
   await needPlace(tx, itineraryId, trip.hostId, !!there)
+  await needChangeable(tx, trip.hostId, itineraryId, userId)
   if (there) await tx.update(member).set({ joinedAt: new Date() }).where(mine)
   else await tx.insert(member).values({ itineraryId, userId, joinedAt: new Date() })
   // So the others' apps see who is in it now.
@@ -142,7 +157,7 @@ invitations.post("/:id/accept", async (c) => {
   if (!id.success) throw notFound("invitation")
   const userId = c.var.user.id
   const joined = await c.var.db.transaction(async (tx) => {
-    await lockUser(tx, userId)
+    await lockForJoin(tx, id.data, userId, "invitation")
     const [invited] = await tx.select({ id: member.userId }).from(member).where(and(eq(member.itineraryId, id.data), eq(member.userId, userId)))
     if (!invited) throw notFound("invitation")
     return join(tx, id.data, userId)
@@ -226,7 +241,6 @@ invitations.post("/code/join", async (c) => {
   const { code } = await body(c, UseCode)
   const id = await tripWith(c, code)
   const joined = await c.var.db.transaction(async (tx) => {
-    await lockUser(tx, c.var.user.id)
     return join(tx, id, c.var.user.id)
   })
   if (joined) afterwards(signal(c.var.db, id, c.var.user.id))
