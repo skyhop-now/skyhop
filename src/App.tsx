@@ -21,7 +21,7 @@ import { CLOSE_MS, JoinSky, PART_MS } from "@/components/join-sky"
 import { MealDialog } from "@/components/meal-dialog"
 import { isFoodCategory } from "@/lib/meals"
 import { loadSidebarWidth } from "@/lib/sidebar-width"
-import { GOOGLE_MAPS_API_KEY, learnMapsSwitch, useGoogle } from "@/lib/google"
+import { GOOGLE_MAPS_API_KEY, learnMapsSwitch, usesGoogle } from "@/lib/google"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
@@ -62,12 +62,10 @@ import { errorText } from "@/lib/api"
 import { CATEGORY_COLORS, type Candidate, type Category, type Day, type Place } from "@/lib/types"
 import { categoryName, count, dayName, searchLanguage, t, useLang } from "@/lib/i18n"
 
-// The map is most of the code. It's fetched at once, but nothing else waits for it.
-// The map is chosen when it's first shown, once the server has said whether Google Maps is turned off.
+// The map is most of the code. Which one depends on the plan, so it's fetched once the account is here, with the planner.
+// The planner waits until the server has said whether Google Maps is turned off, so a turned-off map is never loaded.
 const MapView = lazy(() =>
-  useGoogle
-    ? import("@/components/google-travel-map").then((m) => ({ default: m.GoogleTravelMap }))
-    : import("@/components/travel-map").then((m) => ({ default: m.TravelMap })),
+  usesGoogle() ? import("@/components/google-travel-map").then((m) => ({ default: m.GoogleTravelMap })) : import("@/components/travel-map").then((m) => ({ default: m.TravelMap })),
 )
 
 /** Appears together with the map. */
@@ -189,7 +187,7 @@ export default function App({ revealed = true }: { revealed?: boolean }) {
             begin()
           }}
         />
-      ) : useGoogle ? (
+      ) : usesGoogle() ? (
         // Google Maps can only be loaded in one language per visit, so not before the account has said which.
         <APIProvider apiKey={GOOGLE_MAPS_API_KEY} language={searchLanguage()} libraries={["places", "marker"]}>
           {planner}
@@ -426,7 +424,7 @@ function Planner({ itineraries, revealed }: { itineraries: Itineraries; revealed
   }
 
   const lastDay = store.days.at(-1)
-  const Search = useGoogle ? GoogleSearchPanel : OsmSearchPanel
+  const Search = usesGoogle() ? GoogleSearchPanel : OsmSearchPanel
 
   return (
     <TooltipProvider>

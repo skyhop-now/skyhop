@@ -1,4 +1,5 @@
 import { distanceKm } from "./geo"
+import { usesGoogle } from "./google"
 import type { Candidate } from "./types"
 
 /** The Maps script loads in the background; wait for it rather than giving up on the first card. */
@@ -7,6 +8,8 @@ export async function placesLibrary(signal: AbortSignal) {
     signal.throwIfAborted()
     const load = globalThis.google?.maps?.importLibrary
     if (load) return (await load("places")) as google.maps.PlacesLibrary
+    // On a plan without Google's map it only loads for Sky (loadGoogle), and is never waited for.
+    if (!usesGoogle()) break
     await new Promise((r) => setTimeout(r, 200))
   }
   throw new Error("Google Maps didn't load")

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { distanceKm } from "./geo"
-import { useGoogle } from "./google"
+import { showsRatings } from "./google"
 import { findGooglePhoto } from "./google-photos"
 import type { Candidate } from "./types"
 import { findYelpPhoto } from "./yelp-photos"
@@ -258,7 +258,7 @@ async function fetchPlaceInfo(place: Place, signal: AbortSignal, nearby = false)
     return { ...(await fetchPlaceInfo({ ...place, website: undefined }, signal, nearby)), cacheable: false }
   }
   // Asked for right away, in case Wikipedia has none. With Google there's nearly always a photo of the place itself.
-  const onCommons = fetchCommonsPhoto(place, signal, nearby && !useGoogle)
+  const onCommons = fetchCommonsPhoto(place, signal, nearby && !showsRatings())
   onCommons.catch(() => {}) // Handled below, if it's needed.
   let cacheable = true
   const info = await fetchWikipedia(place, signal).catch(() => {
@@ -269,7 +269,7 @@ async function fetchPlaceInfo(place: Place, signal: AbortSignal, nearby = false)
   })
   if (info.image) return { info, cacheable: true }
   const commons = () => onCommons
-  const sources = useGoogle ? [commons, findGooglePhoto] : [commons]
+  const sources = showsRatings() ? [commons, findGooglePhoto] : [commons]
   for (const source of sources) {
     try {
       const photo = await source(place, signal)
@@ -279,7 +279,7 @@ async function fetchPlaceInfo(place: Place, signal: AbortSignal, nearby = false)
       cacheable = false
     }
   }
-  return { info, cacheable: cacheable && !useGoogle }
+  return { info, cacheable: cacheable && !showsRatings() }
 }
 
 /** Restaurants try Yelp first, and fall back to the other sources. */
@@ -317,6 +317,12 @@ function readCache(): Record<string, PlaceInfo> {
   }
 }
 
+/** What's kept. Without a photo it may be from a plan without Google's, so a plan that has them looks again. */
+const readKept = (key: string): PlaceInfo | undefined => {
+  const kept = readSession(key) ?? readCache()[key]
+  return kept && (kept.image || !showsRatings() || session.has(key)) ? kept : undefined
+}
+
 /** Cache by name + rounded position, so renaming a place looks it up again. */
 const cacheKey = (p: Place) => `${p.name}@${p.lat.toFixed(4)},${p.lng.toFixed(4)}${p.wikidata ? `#${p.wikidata}` : ""}${p.website ? "#site" : ""}${getLang() === "en" ? "" : `#${locale()}`}`
 
@@ -326,7 +332,7 @@ const keyFor = (place: Place, { restaurant, nearby }: Options) => cacheKey(place
 /** Looks up a photo and description for a place, and keeps them for `usePlaceInfo`. */
 export async function loadPlaceInfo(place: Place, options: Options, signal: AbortSignal): Promise<PlaceInfo> {
   const key = keyFor(place, options)
-  const kept = readSession(key) ?? readCache()[key]
+  const kept = readKept(key)
   if (kept) return kept
   const { info, cacheable } = await (options.restaurant ? fetchRestaurantInfo(place, signal) : fetchPlaceInfo(place, signal, options.nearby))
   if (cacheable) {
@@ -342,9 +348,9 @@ export function usePlaceInfo(place: Place, { restaurant = false, enabled = true,
   const key = keyFor(place, { restaurant, nearby })
   const [state, setState] = useState<{ key: string; info: PlaceInfo | undefined }>(() => ({
     key,
-    info: readSession(key) ?? readCache()[key],
+    info: readKept(key),
   }))
-  const info = state.key === key ? state.info : (readSession(key) ?? readCache()[key])
+  const info = state.key === key ? state.info : readKept(key)
 
   useEffect(() => {
     if (!enabled || readSession(key) || readCache()[key]) return

@@ -16,11 +16,11 @@ import {
 import { UserAvatar } from "@/components/user-avatar"
 import { readItinerary, type Itinerary } from "@/lib/itinerary"
 import { errorText } from "@/lib/api"
-import { exportTrip, getTrip, isBlank, isGuest, isHost, nameOf, stopSharing, useAccess, type Library } from "@/lib/library"
+import { canCreate, exportTrip, getTrip, isBlank, isGuest, isHost, isOnSmallPlan, nameOf, stopSharing, useAccess, type Library } from "@/lib/library"
 import { loadSidebarWidth } from "@/lib/sidebar-width"
 import type { Invitation } from "@shared/api"
 import { decline, useInvitations } from "@/lib/invitations"
-import { sayPaid } from "@/lib/plans"
+import { sayOneTrip, sayPaid } from "@/lib/plans"
 import { usePeople } from "@/lib/presence"
 import type { TravelStore } from "@/lib/store"
 import { count, t } from "@/lib/i18n"
@@ -44,9 +44,9 @@ export function AdvancedMenu({ store, itineraries }: { store: TravelStore; itine
   const currentName = nameOf(library)
   const guest = isGuest(library)
   const invitations = useInvitations()
-  /** Planning together is for plans that save. The server refuses it too. */
-  const canShare = useAccess()?.saves ?? false
-  const ifPaid = (run: () => void) => () => (canShare ? run() : sayPaid())
+  /** Anyone can join a trip. Inviting people to one is for Plus and Premium, and the server refuses it too. */
+  const canHost = (useAccess()?.people ?? 0) > 0
+  const ifPaid = (run: () => void) => () => (canHost ? run() : sayPaid())
   const label = [t("{name} options", { name: currentName }), invitations.length > 0 && count(invitations.length, "invitation")].filter(Boolean).join(", ")
   /** Everything has been deleted, or nothing started yet. */
   const none = items.length === 1 && isBlank(getTrip())
@@ -101,7 +101,7 @@ export function AdvancedMenu({ store, itineraries }: { store: TravelStore; itine
         <DropdownMenuContent align="end" className={invitations.length > 0 ? "min-w-62" : "min-w-52"}>
           {invitations.map((invite) => (
             <div key={invite.id} className="mb-1 rounded-lg border p-1">
-              <DropdownMenuItem onClick={ifPaid(() => onAccept(invite))} className="gap-3 p-2">
+              <DropdownMenuItem onClick={() => onAccept(invite)} className="gap-3 p-2">
                 <UserAvatar user={invite.people[0]} className="size-10 text-sm" />
                 <div className="grid min-w-0 gap-0.5">
                   <p className="text-base leading-tight font-semibold">{t("Accept Invitation")}</p>
@@ -114,11 +114,11 @@ export function AdvancedMenu({ store, itineraries }: { store: TravelStore; itine
               </DropdownMenuItem>
             </div>
           ))}
-          <DropdownMenuItem onClick={() => setNaming((n) => ({ open: true, rename: false, session: n.session + 1 }))}>
+          <DropdownMenuItem onClick={() => (!canCreate() && isOnSmallPlan() ? sayOneTrip() : setNaming((n) => ({ open: true, rename: false, session: n.session + 1 })))}>
             <PlusIcon />
             {t("New Itinerary")}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={ifPaid(() => setJoining((j) => ({ open: true, session: j.session + 1 })))}>
+          <DropdownMenuItem onClick={() => setJoining((j) => ({ open: true, session: j.session + 1 }))}>
             <UsersIcon />
             {t("Join Itinerary")}
           </DropdownMenuItem>

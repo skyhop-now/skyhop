@@ -4,18 +4,21 @@ import { getConfig } from "@/lib/api"
 import { authClient } from "@/lib/auth-client"
 import { cn } from "@/lib/utils"
 import type { Config } from "@shared/api"
+import { ConfirmPanel } from "./confirm-panel"
 import { ForgotForm, ResetForm } from "./password-forms"
 import { keepStarter, readStarter } from "@/lib/starter"
 import { enterApp, keepPurchase, readPurchase } from "@/lib/purchase"
 import { DaySky, SunsetSky } from "./skies"
 import { msg, t, useLang } from "@/lib/i18n"
 
-const TITLES = { login: "Log In", signup: "Sign Up", forgot: "Forgot Password", reset: "New Password" } as const
+const TITLES = { login: "Log In", signup: "Sign Up", forgot: "Forgot Password", reset: "New Password", confirm: "Confirm Email" } as const
 type Mode = keyof typeof TITLES
 
 const params = new URLSearchParams(location.search)
 /** From the link in a password reset email. */
 const resetToken = params.get("reset")
+/** From the link in the email that confirms an address. */
+const confirmToken = params.get("confirm")
 
 /** Google and Apple come back here with ?error= when it didn't work. */
 function readProblem() {
@@ -42,7 +45,7 @@ const watch = (changed: () => void) => {
 const readMode = (): Mode => {
   const hash = location.hash.slice(1)
   if (hash === "signup" || hash === "forgot" || hash === "login") return hash
-  return resetToken ? "reset" : "login"
+  return resetToken ? "reset" : confirmToken ? "confirm" : "login"
 }
 
 /**
@@ -72,8 +75,8 @@ export function Login() {
 
   useEffect(() => {
     getConfig().then(setConfig, () => {}) // Without it, the buttons ask again when they're used.
-    // Already signed in. Someone with a reset link still gets to use it.
-    if (!resetToken) authClient.getSession().then(({ data }) => data && enterApp(), () => {})
+    // Already signed in. Someone with a link from an email still gets to use it.
+    if (!resetToken && !confirmToken) authClient.getSession().then(({ data }) => data && enterApp(), () => {})
     // Back from Google or the planner shows this page as it was left, still busy.
     const restored = (e: PageTransitionEvent) => e.persisted && location.reload()
     addEventListener("pageshow", restored)
@@ -94,6 +97,7 @@ export function Login() {
     ),
     signup: <LoginForm mode="signup" config={config} email={email} onEmailChange={setEmail} onContinue={enterApp} />,
     forgot: config?.passwordReset && <ForgotForm email={email} onEmailChange={setEmail} />,
+    confirm: confirmToken && <ConfirmPanel token={confirmToken} />,
     reset: resetToken && (
       <ResetForm
         token={resetToken}

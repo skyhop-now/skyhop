@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { DISH_PHOTOS, type DishPhoto } from "./dish-photos"
-import { useGoogle } from "./google"
+import { showsRatings } from "./google"
 import { findGoogleReviews } from "./google-photos"
 import { lookUpFacts } from "./meal-guess"
 import type { Place } from "./types"
@@ -99,7 +99,7 @@ async function findDish(place: Place, signal: AbortSignal): Promise<SignatureDis
   const noted = place.notes && dishIn(place.notes)
   if (noted) return dish(noted, () => t("from your notes"))
 
-  if (useGoogle) {
+  if (showsRatings()) {
     const reviews = await findGoogleReviews(place, signal).catch(() => {
       signal.throwIfAborted()
       return []

@@ -8,7 +8,7 @@ import { authConfig } from "./auth.js"
 import { mapsDisabled, skyDisabled } from "./kill-switch.js"
 import { startMacSignIn } from "./mac.js"
 import { metricsConfig } from "./metrics.js"
-import { requireSaving, sellsPlans } from "./plans.js"
+import { sellsPlans } from "./plans.js"
 import { requireUser, sameOrigin } from "./session.js"
 import { avatars } from "./routes/avatars.js"
 import { chat } from "./routes/chat.js"
@@ -46,8 +46,8 @@ export function createApp({ db, auth }: Deps) {
   app.on(["GET", "POST"], "/auth/*", (c) => auth.handler(c.req.raw))
 
   app.use("/me/*", sameOrigin, requireUser)
-  app.use("/itineraries/*", sameOrigin, requireUser, requireSaving)
-  app.use("/invitations/*", sameOrigin, requireUser, requireSaving)
+  app.use("/itineraries/*", sameOrigin, requireUser)
+  app.use("/invitations/*", sameOrigin, requireUser)
   app.use("/avatars/*", requireUser)
   app.use("/chat", sameOrigin, requireUser)
   app.route("/chat", chat)

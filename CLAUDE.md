@@ -33,13 +33,13 @@ npm run dev
 Open <http://localhost:5173>, go to the web version, and sign up with any made-up email and password. `npm run dev` runs the pages, the
 API and a Postgres database (PGlite) in one process. Accounts and trips are kept in `.data/`; delete that folder to start over.
 
-Without keys everything runs, with stand-ins: OpenStreetMap instead of Google Maps, and Sky always gives the same sample answer about Osaka. For
+Without keys everything runs, with stand-ins: OpenStreetMap instead of Google Maps, and Sky always gives the same sample answer about Osaka. Without `RESEND_API_KEY` and `EMAIL_FROM` no email is sent and nobody has to confirm their address. For
 the real ones, `cp .env.example .env.local`, fill in what you need, and restart. The ones that matter most:
 
 | Name | Without it |
 | --- | --- |
 | `GEMINI_API_KEY` and `MONID_API_KEY` (both) | Sky answers with a sample |
-| `VITE_GOOGLE_MAPS_API_KEY` | OpenStreetMap's map and search, which miss many small places |
+| `VITE_GOOGLE_MAPS_API_KEY` | OpenStreetMap's map and search, which miss many small places. With it, and once the plans are on, only Plus and Premium get Google |
 | `NAVITIME_API_KEY`, `YELP_API_KEY` | No fares in Japan, no Yelp photos |
 
 Make your own keys for development. `.env.local` is git-ignored; never commit it. Anything that starts with `VITE_` ends up in the browser
@@ -59,7 +59,7 @@ for everyone to see, so a secret must never have that prefix.
 | `npm run build` | Types, then the production build into `dist/` |
 | `npm run db:generate` | Writes a migration after `server/db/schema.ts` changed |
 
-Before every push, `npm test`, `npm run lint` and `npm run build` should pass. There's no CI that does it for you.
+Before every push, `npm test`, `npm run lint` and `npm run build` should pass. GitHub Actions runs the same checks on every pull request to `main` and on every push to `main`: typecheck, lint, the full test suite against Postgres 17 (`TEST_DATABASE_URL`), the production build, and a check that `drizzle-kit generate` writes nothing new.
 
 Only one dev server can use `.data/` at a time. For a second one: `SKYHOP_DATA_DIR=/tmp/skyhop-two npm run dev -- --port 5174`.
 
@@ -101,13 +101,13 @@ owner and locks), the same change in `applyChange` in `src/lib/itinerary.ts`, an
 
 ### Planning together
 
-The person who made a trip is its **host** (`itinerary.user_id`). The host invites others by user ID (`user.public_id`, 8 random characters that the database makes, shown in the settings) or by email (`server/routes/invitations.ts`), and they're **guests** once they accept: a row in `member` with `joined_at`. Up to 5 people (`LIMITS.people`).
+The person who made a trip is its **host** (`itinerary.user_id`). The host invites others by user ID (`user.public_id`, 8 random characters that the database makes, shown in the settings) or by email (`server/routes/invitations.ts`), and they're **guests** once they accept: a row in `member` with `joined_at`. How many people goes by the host's plan: 5 on Plus (`LIMITS.people`), 10 on Premium (`LIMITS.peoplePremium`), the host and those invited included. Guests need no plan; only inviting and making a code do (`needHosting`, `needPlaceWith` in `server/plans.ts`).
 
 - `theirs` (`server/members.ts`) decides who may open a trip. Use it, never `itinerary.user_id` alone, unless only the host may do it. An invitation that isn't accepted gives no access.
 - A trip takes the host's room, whoever changes it. Each guest has their own tab and filters, in `member.display`.
 - A guest who deletes the trip only leaves it. *Stop Sharing* (`DELETE /itineraries/:id/people`, only the host) gets everyone else out and ends the invitations and the code, so it's a normal trip again.
 - Others' changes show within about 3 seconds. `src/lib/live.ts` asks for the trip's version (`GET /itineraries/:id/version`) every 2.5 seconds, and the trip is only loaded again when that moved (`catchUp` in `src/lib/library.ts`). It only asks while a shared trip is in view, and every 15 seconds after 5 minutes without anyone touching the page. That's up to 24 small requests a minute for each person, which Vercel counts.
-- **On Premium, changes are pushed** (`server/live.ts`, `src/lib/push.ts`). After a change is saved, the server tells Supabase's Realtime that the trip changed, and browsers listen there directly: those of people on Premium, in any trip, and of everyone with a paid plan in a Premium host's trip (`hearsAtOnce` in `server/plans.ts`). In a Plus host's trip, someone on Premium hears at once and the others don't. Then they ask for the version only every 30 seconds, for what went unheard.
+- **On Premium, changes are pushed** (`server/live.ts`, `src/lib/push.ts`). After a change is saved, the server tells Supabase's Realtime that the trip changed, and browsers listen there directly: those of people on Premium, in any trip, and of everyone in a Premium host's trip, whatever their own plan (`hearsAtOnce` in `server/plans.ts`). In a Plus host's trip, someone on Premium hears at once and the others don't. Then they ask for the version only every 30 seconds, for what went unheard.
   - Only "it changed" goes through Supabase, never anything of a trip. The browser then loads it from our API as before. Keep it so: then no table needs a policy.
   - The channel's name is the only key. Only the server can make it, `GET /itineraries/:id/live` gives it to those people, and it's new every hour. Never put it in a log or an event.
   - Without `SKYHOP_SUPABASE_URL` and `SKYHOP_SUPABASE_KEY`, as in development, everyone asks every 2.5 seconds. The key is the publishable one, as browsers get it: never the secret key.
@@ -130,7 +130,7 @@ The person who made a trip is its **host** (`itinerary.user_id`). The host invit
 (`server/monid.ts`) runs them, Gemini picks the places, and the answer streams back one JSON object per line (`SkyEvent`). The
 browser then finds each place on the map; one that can't be found is left out rather than pinned in the wrong spot. The trip's name goes along with the question, as it usually says where they're going. Chats are only kept in the browser.
 Sky can also change the trip, but only when asked: `add` puts places they name in it, `more` adds something new that Sky picks ("a nice restaurant" is one, not a list),
-and `trip` is a whole trip of up to 7 days. Its days are planned separately, a few at a time (`server/in-turn.ts`), as one long answer doesn't fit in the 55 seconds there are. The last two are followed by `stop`s. The server only sends what to do. The browser finds each place and saves it like any other change
+and `trip` is a whole trip of up to 7 days, or 3 on Free (`TRIP_DAYS_FREE`; the server cuts it, whatever Gemini answers, and sends `wanted` so the page can say that more were asked for). Its days are planned separately, a few at a time (`server/in-turn.ts`), as one long answer doesn't fit in the 55 seconds there are. The last two are followed by `stop`s. The server only sends what to do. The browser finds each place and saves it like any other change
 (`src/lib/sky-trip.ts`), one by one, while the sidebar shows a spinner in that category. Places that need a reservation get `booking: "needed"`.
 
 It works in rounds, like an agent: Gemini plans, the server does it to its own copy of the trip (`server/sky-trip.ts`), and Gemini only plans again if it asks to, if a change was refused, or once hotel
@@ -168,7 +168,7 @@ Keep this true: when you change how many calls are made, how much is sent along 
 1. **Plan**, one Gemini call for most questions, and at most 4 (`ROUNDS`), or 7 with the app's tools (`ROUNDS_WITH_TOOLS`), over all legs together. It reads the question, files, chat and trip, and decides what's needed. It only plans again when it asks to, when a change was refused, or once hotel prices are in. If Gemini can answer it alone, change the trip, or they name the place, it ends here.
 2. **Search**, only when what people post would help. Two searches on each of three sites, and a third on a site where those find fewer than 8 posts: 6 to 9 in all.
 3. **Write**. One Gemini call for ideas, or for something to add. For a whole trip it's **one call for each day**, up to 7 at a time (`planDays`, through `server/in-turn.ts`).
-4. **Find**, in the browser. Each place is looked up on Google Maps.
+4. **Find**, in the browser. Each place is looked up on Google Maps, on every plan. On Free the Google script loads only for this (`loadGoogle` in `src/lib/google.ts`), and asks for no photos or ratings (`detailFields` in `src/lib/google-find.ts`), which is the $17 price.
 
 The Gemini calls are for one round of planning. Every extra round adds one, so at most 6 more. Each time the app does something, that's an extra round too.
 
@@ -210,6 +210,13 @@ Measured with real questions before Sky worked in rounds, gave costs and used th
 | 7 days | 36,000 | 9,000 | about $0.06 | about $0.12 | about $0.70 |
 
 So on trips, **looking up places costs the most**, not the AI. It happens in the browser, so the server doesn't count or limit it. Only the number of stops does.
+The key is in the page for everyone, also on Free, so someone can call Google with it directly. What limits the bill is set in Google Cloud: the key's restrictions to our site and to the two APIs, and a daily quota ([docs/guide.md](docs/guide.md)).
+
+**What someone on Free can still cost**
+
+- Their one question for Sky, at most "Plan 3 days": 4 Gemini calls, 6 to 9 searches, and about 15 places on Google at $17 per 1,000, up to 3 lookups each. About $0.30 of Google once the 5,000 free ones a month are used, and more with spares.
+- Nothing for the map, search, ratings and photos: on Free those are OpenStreetMap's, and Google's ratings, photos and reviews aren't asked for.
+- It's held back by one question for each account, a confirmed email address first, 5 free tries a day from one network (`TRIES_PER_NETWORK`) and 200 questions a day for all who don't pay.
 
 **What changes the cost**
 
@@ -221,12 +228,13 @@ So on trips, **looking up places costs the most**, not the AI. It happens in the
 | `ROUNDS`, `HOTEL_SEARCHES` | `server/sky.ts` | At most 4 rounds of planning and 2 hotel searches. Each round reads the chat and trip again |
 | `ROUNDS_WITH_TOOLS`, `MOST_LEGS`, `MOST_TOOLS`, `HOTEL_SEARCHES_WIDE` | `server/sky.ts` | For pages with the tools: 7 rounds and 5 legs in all, 8 tools and 4 hotel searches in each leg. `ROOM.results` limits what comes back |
 | `DAYS_AT_ONCE` | `server/sky.ts` | 7. Lower is slower: with 4, a week took 45 to 48 seconds of the 55 there are. Higher reaches Gemini's rate limit sooner. The cost stays the same |
-| `TRIP_DAYS` | `shared/api.ts` | 7. Each day more is another call, and about 5 more places to look up |
+| `TRIP_DAYS`, `TRIP_DAYS_FREE` | `shared/api.ts`, and `tripDays` in `server/plans.ts` | 7, and 3 on Free. Each day more is another call, and about 5 more places to look up |
 | `STOPS_A_DAY`, `CANDIDATES`, `MOST_MORE` | `server/sky.ts` | At most 14 stops a day with spares, 10 ideas, 10 things to add |
 | The model, `maxOutputTokens`, `thinkingLevel` | `server/gemini.ts` | Flash, 12,000 for each call, low |
 | `KEEP_MS`, `DAY_MS` | `server/monid.ts` | Searches are kept for a week and shared by everyone. A day for events. `privacy.html` says so |
-| `RATING_FIELDS` | `src/lib/ratings.ts` | Ratings make finding a place dearer |
+| `RATING_FIELDS` | `src/lib/ratings.ts` | Ratings make finding a place dearer. Only asked for on Plus and Premium (`showsRatings`) |
 | `PER_HOUR`, `PER_DAY`, `UNPAID_PER_DAY` | `server/plans.ts` | 60 an hour and 200 a day for each person, 200 a day for all who don't pay |
+| `PER_INBOX`, `PER_DAY` | `server/confirm.ts` | 5 confirmation emails a day to one inbox, 200 a day to everyone. Resend counts each one |
 
 A week's plan counts as **one question**, like "do I need cash?", though it costs many times more. PostHog gets the tokens of every Gemini call (`$ai_generation`), but not what Monid and Google Maps cost.
 
@@ -234,15 +242,19 @@ A week's plan counts as **one question**, like "do I need cash?", though it cost
 
 | | Free | Plus | Premium |
 | --- | --- | --- | --- |
-| Questions for Sky | 1, ever | 100 a month | No set number |
-| Saves trips | No, gone when the page closes | Yes | Yes |
-| Plans together | No, can only decline an invitation | Yes | Yes |
-| Others' changes to a shared trip | | Within about 3 seconds, or at once when the host is on Premium | At once |
+| Questions for Sky | 1, ever, once the email address is confirmed | 100 a month | No set number |
+| Days Sky plans at once | 3 (`TRIP_DAYS_FREE`) | 7 | 7 |
+| Saves trips | 1 | Up to 100 (`LIMITS.itineraries`) | Up to 100 |
+| Joins someone's trip as a guest | Yes | Yes | Yes |
+| Hosts a shared trip | No | Up to 5 people | Up to 10 people |
+| Others' changes to a shared trip | Within about 3 seconds, or at once when the host is on Premium | The same | At once |
 | A new invitation | Within about 3 seconds | Within about 3 seconds | At once |
+| Map and place search | OpenStreetMap | Google Maps | Google Maps |
+| Google's ratings, photos and reviews | No | Yes | Yes |
 
 - What each plan allows is in `server/plans.ts`. Prices and promises are in `src/landing/pricing.tsx`. Keep the two the same.
-- **They're off until `SKYHOP_PLANS` is `on`.** Without payments set up too, that would leave everyone on Free and unable to save.
-  Until then everyone can save, and ask Sky 30 times a day.
+- **They're off until `SKYHOP_PLANS` is `on`.** Without payments set up too, that would leave everyone on Free.
+  Until then everyone can save, host up to 5 people, has Google Maps and 7 days from Sky, and asks Sky 30 times a day.
 - The `subscription` table says who has which plan. No row, or one that has ended, means Free. Only `syncPlan` writes to it, with
   what Polar says someone pays for. Never add a way for a request to set a plan.
 - [Polar](https://polar.sh) takes the payments (`server/polar.ts`, `server/routes/payments.ts`, `src/lib/purchase.ts`). Its webhook only says who changed; the server then
@@ -251,11 +263,14 @@ A week's plan counts as **one question**, like "do I need cash?", though it cost
 - Polar must know someone as our customer before its payment page opens (`introduce` in `server/polar.ts`). It otherwise goes by email address, and the plan can end up with somebody else.
 - `ROOM` in `server/sky.ts` is how much goes along with a question. Gemini is paid by how much it reads, so anything new that's sent to it needs a limit there. Every plan, also Premium, stops at 60 questions an hour and 200 a day.
 - Everyone who doesn't pay shares 200 questions a day (`UNPAID_PER_DAY`), so made-up accounts can't run up a large bill.
-- `requireSaving` refuses every change to a trip on Free, new routes under `/itineraries` included. Reading, and deleting a whole trip, always work.
-- On Free, trips and their chats are only in memory (`src/lib/tab-store.ts`), so a browser that reopens closed tabs can't bring them back. Don't write them to `localStorage` or `sessionStorage`.
-- **To consider later, to cut costs: Google ratings only for people who pay.** For now everyone sees them. They make each lookup of a place cost $20 per 1,000 after 1,000 free ones a month, instead of $17 after 5,000,
-  and opening a saved pin can add a lookup. To limit them, leave `RATING_FIELDS` out of the lookups in `src/lib/google-find.ts` and don't call `loadRating` (`src/lib/ratings.ts`) on Free. Only hiding the stars saves nothing.
-- `GET /me` tells the app what's allowed, in `access`. That's only for showing it. Hiding a button protects nothing: the server must refuse too.
+- **Whether a trip can be changed goes by its host's plan**, never by a guest's. `changing()` in `server/routes/itineraries.ts` asks `needChangeable` first, so a route that changes a trip outside `changing()` must ask it too. Reading, deleting a whole trip, leaving, declining, Stop Sharing and a `PATCH` with only `display` always work, so nobody loses what they saved before their plan ended.
+- **Free keeps one trip**: the oldest of their own, by when it was made and then by id (`changeable`). Someone back on Free with more can read and delete all of them, change only that one, and make no new one while they have one (`needRoomForTrip`, 422 `limit_reached`). Trips they joined don't count. A summary that can't be changed has `readOnly: true`, and the sidebar says so.
+- **When a host's plan ends**, the guests stay. The trip goes on working for everyone if it's the host's oldest, and is otherwise read-only for everyone. Nobody new gets in, also with an invitation or a code from before, until the host pays again. A Premium host with more than 5 people who goes to Plus keeps them all, and nobody new gets in until it's within 5.
+- Trips and chats are kept the same way on every plan: trips through the outbox, chats in `localStorage`. `src/lib/tab-store.ts` only picks up a trip that a page from before this handed over as it reloaded.
+- **Free gets OpenStreetMap's map and search, and no Google ratings, photos or reviews.** `access.maps` and `access.ratings` say so, `chooseMaps` in `src/lib/google.ts` applies them once before the planner shows, and the code asks `usesGoogle()`, `showsRatings()` and `findsOnGoogle()`, never the key. Another plan reloads the page, as a page can't swap its map. Nothing on the server pays Google, so there's nothing for it to refuse: see "What a question costs".
+- A place that was kept without a photo is looked up again on a paid plan, so trips made on Free get their photos after an upgrade.
+- **Sky waits for a confirmed email address** from people who don't pay (`mustConfirm` in `server/confirm.ts`, asked in `spendQuestion` before anything is counted, 403 `unconfirmed`). See "Accounts" below.
+- `GET /me` tells the app what's allowed, in `access`: `trips`, `people` (0: can't host), `maps`, `ratings`, `sky` and `mustConfirm`. That's only for showing it. Hiding a button protects nothing: the server must refuse too.
 
 To try them, put `SKYHOP_PLANS=on` in `.env.local` and restart. You're then on Free. To give a local account a plan, stop the dev server and run
 this with the email you signed up with:
@@ -280,15 +295,19 @@ Shorter, as each file says at its top what it does and why. [docs/guide.md](docs
 
 - Better Auth (`server/auth.ts`) does email and password, Google and Apple, and its own limits in the `rate_limit` table. `requireUser` and `sameOrigin` are in `server/session.ts`. `src/lib/auth-client.ts` is the browser's side, with the login pages in `src/login/`.
 - Password reset emails go through Resend (`server/email.ts`), at most 5 a day to one inbox. Without its key there's no reset.
+- **Signing up sends a link to confirm the address**, through Resend too. Nothing waits for it but Sky, and only for people who don't pay. Never asked: Plus and Premium, accounts with Google or Apple, accounts from before migration 0012 (`user.must_confirm` is false for them), and everyone where `RESEND_API_KEY` and `EMAIL_FROM` aren't both set.
+  - The link is `/login?confirm=…`, works for 24 hours and logs nobody in. `src/login/confirm-panel.tsx` says how it went. The planner notices on focus and through the `skyhop:confirmed` storage key.
+  - `POST /me/confirmation` sends it again: 5 a day for each person and each inbox, signing up included, and 200 a day for everyone (`server/confirm.ts`). Better Auth's own `/send-verification-email` is off, as it lets anyone send mail to any address.
+  - Don't mark old accounts as verified to spare them: `email_verified` is also what lets Google or Apple join an account.
 - `GET /me` gives the person, their settings and `access`. A picture they upload is kept in the database, and others get it at an address that can't be guessed (`server/routes/avatars.ts`, `toPerson`).
 - The Mac app signs in with Google or Apple through the browser, which hands it a one-time code (`server/mac.ts`).
 - How it looks (theme, text size, less motion) is kept in the browser (`src/lib/look.ts`). The profile is a second page over the planner, at `#profile` (`src/lib/page.ts`).
 
 **The map and search**
 
-- Leaflet with MapLibre shows OpenStreetMap; with `VITE_GOOGLE_MAPS_API_KEY` it's Google Maps (`src/components/travel-map.tsx`, `google-travel-map.tsx`). Pins are drawn in `src/lib/pins.ts`.
-- Search is Google's with that key (`src/lib/google-search.ts`), or else OpenStreetMap's through Geoapify (`src/lib/geoapify.ts`, `VITE_GEOAPIFY_API_KEY`), which a hosted site needs.
-- A place's photo, hours and rating are looked up in the browser (`src/lib/place-info.ts`, `google-photos.ts`, `ratings.ts`). A pin only shows once its photo is there (`src/lib/spot-ready.ts`).
+- Leaflet with MapLibre shows OpenStreetMap; with `VITE_GOOGLE_MAPS_API_KEY` it's Google Maps for those whose plan has it (`src/components/travel-map.tsx`, `google-travel-map.tsx`, picked in `src/App.tsx` by `usesGoogle()`). Pins are drawn in `src/lib/pins.ts`.
+- Search is Google's with that key and plan (`src/lib/google-search.ts`), or else OpenStreetMap's through Geoapify (`src/lib/geoapify.ts`, `VITE_GEOAPIFY_API_KEY`), which a hosted site needs. Everyone on Free searches this way, and its credits are shared by the whole site.
+- A place's photo, hours and rating are looked up in the browser (`src/lib/place-info.ts`, `google-photos.ts`, `ratings.ts`), Google's only on Plus and Premium. A pin only shows once its photo is there (`src/lib/spot-ready.ts`).
 
 **Days and routes**
 
@@ -379,10 +398,10 @@ Update this part when it changes.
 
 - **Plans are on and on sale** since December 23, 2026. Buying, cancelling and deleting the account were tried in Polar's sandbox, not yet with a real card.
 - **PostHog is live** since December 23, 2026. Its dashboard "SkyHop - Growth" has the path to paying, who comes back, where people come from and what Gemini costs.
-- **The Mac app doesn't know about plans yet**, so saving there fails for people on Free.
+- **The Mac app doesn't know about plans yet.** It still uses Google Maps for everyone, and from Sky it gets a 403 `unconfirmed` with no button to send the email again.
 - **Every download button says "Coming Soon!"**, also the Mac's: its installer is in a private repo and Apple hasn't checked it yet. The old link and install steps are in the git history of `src/landing/download.tsx`.
 - **Pushing changes at once is on `main`** since December 25, 2026, for Premium and for everyone who pays in a Premium host's trip. It only works once the two `SKYHOP_SUPABASE_…` settings are in Vercel, and it hasn't been seen working against the real Supabase project yet: try it with two browsers. The pricing page promises it since December 26, 2026 ("Instant updates"), invitations included, so it has to work. Next: private channels instead of public ones.
-- Signing up doesn't confirm the email address.
+- **The new split of the plans is built on the branch `tiers`, not on `main` yet**, as of December 26, 2026: one saved trip on Free, free guests, 5 or 10 people by the host's plan, OpenStreetMap on Free, 3 days from Sky on Free, and a confirmed email address before Sky. Not tested against real Google, real Resend or the real Supabase project. Accounts from before it aren't asked to confirm.
 
 ## For AI agents
 

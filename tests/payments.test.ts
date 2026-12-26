@@ -82,14 +82,14 @@ describe("Polar's messages", () => {
     const renews = inDays(30)
     paying.set(who.id, [sub("plus-month", { current_period_end: renews })])
     expect((await message({ external_id: who.id })).status).toBe(202)
-    expect(await access()).toMatchObject({ plan: "plus", saves: true, paid: true, endsAt: null, renewsAt: renews })
+    expect(await access()).toMatchObject({ plan: "plus", trips: 100, people: 5, paid: true, endsAt: null, renewsAt: renews })
     await newItinerary(who)
     paying.set(who.id, [sub("plus-month", { cancel_at_period_end: true, ends_at: renews, current_period_end: renews })])
     await message({ customer: { external_id: who.id } })
-    expect(await access()).toMatchObject({ plan: "plus", saves: true, endsAt: renews, renewsAt: null })
+    expect(await access()).toMatchObject({ plan: "plus", trips: 100, endsAt: renews, renewsAt: null })
     paying.set(who.id, [])
     await message({ external_id: who.id })
-    expect(await access()).toMatchObject({ plan: "free", saves: false, paid: false })
+    expect(await access()).toMatchObject({ plan: "free", trips: 1, people: 0, paid: false })
   })
 
   test("each change of plan is counted once, however often Polar says so", async () => {
@@ -193,7 +193,7 @@ describe("when a message never comes", () => {
     expect((await access()).plan).toBe("plus")
     await t.db.update(subscription).set({ renewsAt: new Date(Date.now() - 4 * DAY) }).where(eq(subscription.userId, who.id))
     expect((await access()).plan).toBe("free")
-    expect((await who.post("/itineraries", { id: uid(), name: "New" })).status).toBe(402)
+    expect((await access()).trips).toBe(1)
   })
 })
 
@@ -215,7 +215,7 @@ describe("buying", () => {
     expect(asked[before].body).toEqual({ external_id: who.id, email: who.email, name: "Test person" })
     expect(before).toBeLessThan(page)
     // Opening the page, or coming back from it, isn't paying.
-    expect(await ok<Access>(who.post("/payments/check", {}))).toMatchObject({ plan: "free", saves: false })
+    expect(await ok<Access>(who.post("/payments/check", {}))).toMatchObject({ plan: "free", trips: 1 })
   })
 
   test("nobody pays with an address another customer has, as the plan would go to them", async () => {
@@ -246,7 +246,7 @@ describe("buying", () => {
 
   test("looking right after paying doesn't wait for the message", async () => {
     paying.set(who.id, [sub("premium-year")])
-    expect(await ok<Access>(who.post("/payments/check", {}))).toMatchObject({ plan: "premium", saves: true, paid: true, sky: null })
+    expect(await ok<Access>(who.post("/payments/check", {}))).toMatchObject({ plan: "premium", trips: 100, people: 10, paid: true, sky: null })
   })
 
   test.each([{ plan: "free", every: "month" }, { plan: "plus", every: "day" }, { plan: "gold", every: "month" }, {}])("refuses %o", async (body) => {

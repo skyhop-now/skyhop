@@ -4,7 +4,7 @@ import type { z } from "zod"
 import type { SentFile } from "./chat-files"
 import { ApiRequestError, failureOf, unreachable } from "./api"
 import { distanceKm, findNamed, plain, todayIso, type Named } from "./geo"
-import { useGoogle } from "./google"
+import { findsOnGoogle } from "./google"
 import { findOnGoogle } from "./google-find"
 import { loadFilters } from "./hotels"
 import { getLang } from "./i18n"
@@ -137,7 +137,7 @@ const isPlanned = (spot: Named, places: Place[]) =>
 /** Finds a spot. With `wider`, also in the region around it if it isn't in the area. "missing" when nothing matches well enough: no pin is better than one in the wrong place. */
 export async function locate(spot: Spot, area: Area, places: Place[], signal: AbortSignal, wider = false): Promise<FoundSpot | "planned" | "missing"> {
   const onOsm = () => findNamed([spot.name, spot.localName].filter(Boolean), area, signal)
-  const found = await (useGoogle
+  const found = await (findsOnGoogle()
     ? findOnGoogle(spot, area, signal)
         .then((at) => at ?? (wider ? findOnGoogle(spot, area, signal, true) : null))
         .catch((e: unknown) => {

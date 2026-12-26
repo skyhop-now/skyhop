@@ -49,16 +49,16 @@ const told = async () => (await all()).filter((s) => s.topic.startsWith("you-"))
 const here = (who: Person) => ok(who.post(`/itineraries/${id}/here`, {}))
 const addPlace = (who: Person) => ok(who.post(`/itineraries/${id}/places`, { place: aPlace() }), 201)
 
-test("Premium is told where to listen, and so is everyone who pays in a Premium host's trip", async () => {
+test("Premium is told where to listen, and so is everyone in a Premium host's trip, also on Free", async () => {
   const live = await liveOf(host)
   expect(live).toMatchObject({ url: "wss://abc.supabase.co/realtime/v1", key: "sb_publishable_test" })
   expect(live!.topic).toMatch(/^trip-[\w-]{43}$/)
   expect(live!.topic).not.toContain(id)
   expect(Date.parse(live!.until) - Date.now()).toBeLessThanOrEqual(HOUR_MS)
-  // On Plus, thanks to the host. Not once their own plan ended.
+  // On Plus, thanks to the host. And on Free, as after their own plan ended.
   expect(await liveOf(guest)).toEqual(live)
   await give(guest, "plus", new Date(Date.now() - 1000))
-  expect(await liveOf(guest)).toBeNull()
+  expect(await liveOf(guest)).toEqual(live)
   await give(guest, "premium")
   expect(await liveOf(guest)).toEqual(live)
 })

@@ -6,7 +6,8 @@ import { and, eq, isNotNull, like } from "drizzle-orm"
 import type { Config } from "../shared/api.js"
 import type { Db } from "./db/client.js"
 import * as schema from "./db/schema.js"
-import { canSendEmail, sendPasswordReset } from "./email.js"
+import { CONFIRM_FOR, countConfirmation, uncountConfirmation } from "./confirm.js"
+import { canSendEmail, sendConfirmation, sendPasswordReset } from "./email.js"
 import { afterwards, forLog } from "./http.js"
 import { macSignIn } from "./mac.js"
 import { count } from "./metrics.js"
@@ -138,6 +139,25 @@ export function createAuth(db: Db, { production = process.env.NODE_ENV === "prod
         await db.delete(schema.verification).where(and(eq(schema.verification.value, user.id), like(schema.verification.identifier, "reset-password:%")))
       },
     },
+    // Nothing waits for it but Sky (server/confirm.ts), so signing up goes on as before. The link doesn't log anyone in.
+    ...(canSendEmail() && {
+      emailVerification: {
+        sendOnSignUp: true,
+        expiresIn: CONFIRM_FOR,
+        sendVerificationEmail: async ({ user, url, token }: { user: { email: string }; url: string; token: string }) => {
+          // Quietly, like a reset: an account can be made with anyone's address.
+          if (!(await countConfirmation(db, user.email))) return
+          // Our own page asks for it, so a mail scanner that only opens links confirms nothing.
+          try {
+            await sendConfirmation(user.email, `${new URL(url).origin}/login?confirm=${token}`)
+          } catch (e) {
+            // One that never went out doesn't use up their tries for the day.
+            await uncountConfirmation(db, user.email)
+            throw e
+          }
+        },
+      },
+    }),
     hooks: {
       // Counted first and taken back when it's right, so many at once can't get past it. The same for an address without an account.
       before: createAuthMiddleware(async (ctx) => {
@@ -190,7 +210,8 @@ export function createAuth(db: Db, { production = process.env.NODE_ENV === "prod
     },
     // The name and picture change through /api/me, which checks them. Provider tokens are never used.
     // Checking a password on its own isn't either, and would allow far more guesses than changing it does.
-    disabledPaths: ["/verify-password", "/update-user", "/get-access-token", "/refresh-token", "/account-info"],
+    // The confirmation email is sent again through /api/me/confirmation, only to whoever is logged in.
+    disabledPaths: ["/send-verification-email", "/verify-password", "/update-user", "/get-access-token", "/refresh-token", "/account-info"],
     databaseHooks: {
       user: {
         create: {

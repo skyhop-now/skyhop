@@ -8,7 +8,7 @@ import { category, itinerary, joinCode, member, user } from "../db/schema.js"
 import { afterwards, ApiFailure, body, ipOf, notFound, type Env } from "../http.js"
 import { inboxFor, signal, tell } from "../live.js"
 import { theirs, toPerson } from "../members.js"
-import { hearsAtOnce, networkCounter } from "../plans.js"
+import { hearsAtOnce, needHosting, needPlaceWith, networkCounter } from "../plans.js"
 import { lockUser } from "../session.js"
 import { touch } from "./itineraries.js"
 import { countOne, dailyLimit, DAY_MS, today, uncountOne } from "../usage.js"
@@ -66,19 +66,18 @@ async function join(tx: Tx, itineraryId: string, userId: string) {
   if (trip.hostId === userId || there?.joinedAt) return false
   const [{ used }] = await tx.select({ used: count() }).from(itinerary).where(theirs(tx, userId))
   if (used >= LIMITS.itineraries) throw new ApiFailure("limit_reached", `You can have up to ${LIMITS.itineraries} itineraries.`)
+  await needPlace(tx, itineraryId, trip.hostId, !!there)
   if (there) await tx.update(member).set({ joinedAt: new Date() }).where(mine)
-  else {
-    await needPlace(tx, itineraryId)
-    await tx.insert(member).values({ itineraryId, userId, joinedAt: new Date() })
-  }
+  else await tx.insert(member).values({ itineraryId, userId, joinedAt: new Date() })
   // So the others' apps see who is in it now.
   await touch(tx, itineraryId)
   return true
 }
 
-async function needPlace(tx: Tx, itineraryId: string) {
+/** How many fit depends on the host's plan. */
+async function needPlace(tx: Tx, itineraryId: string, hostId: string, isInvited = false) {
   const [{ used }] = await tx.select({ used: count() }).from(member).where(eq(member.itineraryId, itineraryId))
-  if (used + 1 >= LIMITS.people) throw new ApiFailure("limit_reached", `Up to ${LIMITS.people} people can plan an itinerary together.`)
+  await needPlaceWith(tx, hostId, used, isInvited)
 }
 
 /** What someone is invited to and hasn't joined, oldest first. */
@@ -107,15 +106,18 @@ invitations.get("/live", async (c) => {
 /** A POST, so that the address doesn't end up in a log. */
 invitations.post("/find", async (c) => {
   const whom = await body(c, FindPerson)
+  // Only someone who can invite has a reason to look.
+  await needHosting(c.var.db, c.var.user.id)
   await search(c.var.db, c.var.user.id)
   const found = await byWhom(c.var.db, whom)
   return c.json({ person: found && found.id !== c.var.user.id ? toPerson(found) : null } satisfies FoundPerson)
 })
 
-/** Only the host can invite. Inviting someone again changes nothing. */
+/** Only the host can invite, on a plan that hosts. Inviting someone again changes nothing. */
 invitations.post("/", async (c) => {
   const { itineraryId, ...whom } = await body(c, SendInvitation)
   const { db, user: host } = c.var
+  await needHosting(db, host.id)
   await invite(db, host.id)
   const invited = await db.transaction(async (tx) => {
     await lockUser(tx, host.id)
@@ -125,7 +127,7 @@ invitations.post("/", async (c) => {
     if (!guest || guest.id === host.id) throw notFound("person")
     const [there] = await tx.select({ id: member.userId }).from(member).where(and(eq(member.itineraryId, itineraryId), eq(member.userId, guest.id)))
     if (there) return null
-    await needPlace(tx, itineraryId)
+    await needPlace(tx, itineraryId, host.id)
     await tx.insert(member).values({ itineraryId, userId: guest.id })
     return guest.id
   })
@@ -181,6 +183,7 @@ const isValid = () => gt(joinCode.endsAt, new Date())
 invitations.post("/code", async (c) => {
   const { itineraryId } = await body(c, MakeCode)
   const userId = c.var.user.id
+  await needHosting(c.var.db, userId)
   const made = await c.var.db.transaction(async (tx) => {
     await lockUser(tx, userId)
     const [trip] = await tx.select({ id: itinerary.id }).from(itinerary).where(and(eq(itinerary.id, itineraryId), eq(itinerary.userId, userId))).for("update")

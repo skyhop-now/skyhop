@@ -9,6 +9,8 @@ export const LIMITS = {
   itineraries: 100,
   /** Planning one itinerary together, with its host and whoever is invited. */
   people: 5,
+  /** The same in a trip whose host is on Premium. */
+  peoplePremium: 10,
   categories: 100,
   places: 2000,
   days: 400,
@@ -311,6 +313,8 @@ const SkyArea = z.object({
 
 /** The most days Sky plans at once. */
 export const TRIP_DAYS = 7
+/** The same on Free, where every place of the one answer is still looked up on Google Maps. */
+export const TRIP_DAYS_FREE = 3
 const DayNumber = z.number().int().min(1).max(60)
 /** A new stop, in the order of the day. */
 export const TripStop = z.object({
@@ -428,7 +432,7 @@ export const SkyEvent = z.discriminatedUnion("type", [
     category: text(100),
   }),
   /** They asked for a whole trip. Its stops follow, and the browser saves each one it finds. */
-  z.object({ type: z.literal("trip"), area: SkyArea, /** Also of its category. */ name: text(100).trim().min(1), days: z.number().int().min(1).max(TRIP_DAYS), /** Of the first day. */ start: Day.shape.date }),
+  z.object({ type: z.literal("trip"), area: SkyArea, /** Also of its category. */ name: text(100).trim().min(1), days: z.number().int().min(1).max(TRIP_DAYS), /** Of the first day. */ start: Day.shape.date, /** How many days they asked for, when their plan gets fewer than that and fewer than others. */ wanted: z.number().int().min(2).max(365).optional() }),
   z.object({ type: z.literal("stop"), stop: TripStop }),
   /** They asked for a change to what's there. Done in this order. */
   z.object({ type: z.literal("edit"), edits: z.array(SkyEdit).min(1).max(100) }),
@@ -501,9 +505,18 @@ export type Access = {
   renewsAt: string | null
   /** Whether they pay for it themselves, so they can change or cancel it. */
   paid: boolean
-  saves: boolean
+  /** How many trips of their own they can have and change. Those they joined don't count. */
+  trips: number
+  /** How many people a trip they host can have, with them. 0: they can join trips, not host one. */
+  people: number
+  /** Whose map and search they get: Google's, or OpenStreetMap's, which costs us nothing. */
+  maps: "google" | "open"
+  /** Whether they see Google's ratings, photos and reviews of places. */
+  ratings: boolean
   /** Questions for Sky. Null: no limit. */
   sky: { max: number; left: number; per: "once" | "day" | "month" } | null
+  /** Sky waits until they confirm their email address. Never for someone who pays. */
+  mustConfirm: boolean
 }
 export type Me = { user: User; settings: Settings; access: Access; /** Who they are in the metrics, if there are any. */ code: string | null }
 export type ItinerarySummary = {
@@ -515,6 +528,8 @@ export type ItinerarySummary = {
   updatedAt: string
   /** Only when others are in it or invited. */
   role?: "host" | "guest"
+  /** Its host's plan doesn't keep it, so it can be read and deleted, but not changed. */
+  readOnly?: true
 }
 export type ItineraryList = { currentId: string | null; itineraries: ItinerarySummary[] }
 export type FullItinerary = Trip & { id: string; name: string | null; createdAt: string; updatedAt: string }
@@ -538,7 +553,7 @@ export type Config = { google: boolean; apple: boolean; passwordReset: boolean; 
 /** A page at Polar to go to. */
 export type PageLink = { url: string }
 
-export type ErrorCode = "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "too_large" | "limit_reached" | "plan_required" | "unavailable" | "internal"
+export type ErrorCode = "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "too_large" | "limit_reached" | "plan_required" | "unconfirmed" | "unavailable" | "internal"
 export type ApiError = { error: { code: ErrorCode; message: string } }
 
 export const FIRST_CATEGORIES: Category[] = [

@@ -77,11 +77,11 @@ async function readable(files: Question["files"], signal: AbortSignal): Promise<
 export type Legs = { at: Leg; passFor: (leg: Leg) => string }
 
 /** Checks before the answer starts, while an error can still be a proper one. */
-export function askSky(db: Db, question: Question, left: AbortSignal, onUsed?: (used: Used) => void, legs?: Legs): AsyncGenerator<SkyEvent> {
+export function askSky(db: Db, question: Question, left: AbortSignal, onUsed?: (used: Used) => void, legs?: Legs, /** The most days their plan gets at once. */ mostDays = TRIP_DAYS): AsyncGenerator<SkyEvent> {
   const ready = !!process.env.GEMINI_API_KEY && !!process.env.MONID_API_KEY
   // Nobody using the real site should take the sample for an answer.
   if (!ready && process.env.VERCEL) throw new ApiFailure("unavailable", "Sky can't answer yet.")
-  return ready ? answer(db, question, AbortSignal.any([left, AbortSignal.timeout(TIMEOUT_MS)]), onUsed, legs) : sampleAnswer(question)
+  return ready ? answer(db, question, AbortSignal.any([left, AbortSignal.timeout(TIMEOUT_MS)]), onUsed, legs, Math.min(Math.max(mostDays, 1), TRIP_DAYS)) : sampleAnswer(question)
 }
 
 const IsoDate = z.iso.date()
@@ -134,6 +134,7 @@ const Plan = z.object({
   wholeTrip: z
     .object({
       days: z.number().int().describe("How many days to plan. 0 unless they want you to plan whole days."),
+      wanted: z.number().int().optional().describe("How many days they asked for, only when that's more than you may plan."),
       name: z.string().describe("A short name for the trip in the traveller's language, like \"3 days in Osaka\"."),
       start: z.string().describe("The date of its first day as yyyy-mm-dd, only if they or the trip's empty days give it. Otherwise empty."),
       outline: z
@@ -151,7 +152,7 @@ First decide what the question needs. Searching social media is slow and costs m
 3. They want ideas to choose from, for places to go, eat or stay ("good ramen near my hotel", "what do locals do here?"): set needsSearch to true and write searches, so they hear from locals and regular people instead of guidebooks.
 4. They tell you to put places in their trip ("add the second one", "I like Shinsekai, save it", "put it on day 2", "add them all"): list those in "add", with needsSearch false, and say in "reply" in one short sentence what you're adding. Only when they clearly ask for it: liking a place in passing isn't enough. A place that was never suggested and isn't in the trip also goes in "named".
 5. They want something new in the trip they have, and leave it to you which ("now add a nice fancy restaurant", "we also need a café", "put a museum on day 2", "find three ramen shops and add them"): set "more", needsSearch to true, and write searches for just that. This is adding on to their plan, not a list to choose from. "a restaurant" is one, "a few" is 3, and "lunch for every day" is one a day. Look at the day it goes on to see what's missing, where they are by then, and who they're with.
-6. They want whole days planned for them ("plan 3 days in Osaka", "do my whole trip", "fill my empty days"): set "wholeTrip", at most ${TRIP_DAYS} days, needsSearch to true, and write searches that cover both sights and food. If they don't say how many days, use their empty days, or else 3. Don't ask back unless there's no telling where. "named", "add" and "more" stay empty then.
+6. They want whole days planned for them ("plan 3 days in Osaka", "do my whole trip", "fill my empty days"): set "wholeTrip", at most "mostDays" days, needsSearch to true, and write searches that cover both sights and food. If they don't say how many days, use their empty days, or else 3. Don't ask back unless there's no telling where. "named", "add" and "more" stay empty then.
 
 When they already have a plan, a follow-up is about that plan, unless they start on something else. "add", "also", "put in" and "we need" mean 4 or 5, never 3. Don't set "wholeTrip" again for a change to days that are planned.
 
@@ -321,7 +322,7 @@ Each day is planned separately, at the same time. Plan only day "dayToPlan", com
 - Only single places that can be found on a map, one to a stop and never two joined by "&", with the branch if there are several: no whole neighbourhoods as a meal, no cities, no chains without a branch. Each place only once.
 - Follow what they say about pace, budget, company, food and interests. What's already in the trip may be used again if it fits, under the same name.
 - "said" is one sentence on why to go: for a post, only what it says, in your own words.
-- "answer" is one sentence of plain text, at most 15 words: what this day is about, starting with which day it is. If they asked for more than ${TRIP_DAYS} days and this is day 1, first say that you planned the first ${TRIP_DAYS}. Don't say that it's saved.
+- "answer" is one sentence of plain text, at most 15 words: what this day is about, starting with which day it is. If "daysWanted" is there and this is day 1, first say that you planned the first days of those, and how many. Don't say that it's saved.
 - Write "answer" and "said" in the traveller's language.`
 
 const MORE_RULES = `You are Sky, the travel companion inside SkyHop, a trip planner with a map. You get JSON with a traveller's question, what they asked earlier, what their files show, their trip, the area, how many places to add, and numbered posts from TikTok, YouTube and Instagram.
@@ -378,7 +379,7 @@ function todayFor(theirs?: string) {
   return theirs && theirs >= yesterday && theirs <= tomorrow ? theirs : today
 }
 
-async function* answer(db: Db, asked: Question, signal: AbortSignal, onUsed?: (used: Used) => void, legs?: Legs): AsyncGenerator<SkyEvent> {
+async function* answer(db: Db, asked: Question, signal: AbortSignal, onUsed?: (used: Used) => void, legs?: Legs, mostDays = TRIP_DAYS): AsyncGenerator<SkyEvent> {
   const from = Date.now()
   const agent = canChange(asked)
   const trip = tripOf(asked, ROOM)
@@ -391,6 +392,7 @@ async function* answer(db: Db, asked: Question, signal: AbortSignal, onUsed?: (u
   /** Only the newest results come along whole, so that Sky knows later what it did already. */
   const lately = results.map((r) => `Used ${r.tool}: ${r.result.slice(0, 400)}`)
   const about = {
+    mostDays,
     question: asked.question,
     // The latest matter most.
     earlier: fitting(asked.earlier.toReversed(), ROOM.earlier).reverse(),
@@ -452,6 +454,7 @@ async function* answer(db: Db, asked: Question, signal: AbortSignal, onUsed?: (u
   let area!: Extract<SkyEvent, { type: "spots" }>["area"]
   let onMap = false
   let days = 0
+  let daysWanted = 0
   let count = 0
   let onDay: number | null = null
   let toFind: TripPlace[] = []
@@ -578,7 +581,8 @@ async function* answer(db: Db, asked: Question, signal: AbortSignal, onUsed?: (u
     }
     onMap = isPoint(area)
     const named = plan.named.flatMap((place) => Spot.safeParse(cut({ ...place, said: "", source: null })).data ?? []).slice(0, MOST_NAMED)
-    days = onMap ? Math.min(plan.wholeTrip.days, TRIP_DAYS) : 0
+    days = onMap ? Math.min(plan.wholeTrip.days, mostDays) : 0
+    daysWanted = Math.max(plan.wholeTrip.wanted ?? 0, plan.wholeTrip.days)
     if (plan.people && plan.people >= 1 && plan.people <= 100) people = plan.people
 
     // ---- Changes to what's there ----
@@ -764,7 +768,8 @@ async function* answer(db: Db, asked: Question, signal: AbortSignal, onUsed?: (u
   for (let i = 0; i < places.length; i += 20) yield { type: "add", places: places.slice(i, i + 20), category: addCategory }
   const start = IsoDate.safeParse(plan.wholeTrip.start).data ?? ""
   // Said before the search, so the page can show where it's going.
-  if (searching && days >= 1) yield { type: "trip", area, name: plan.wholeTrip.name.trim().slice(0, 100) || area.name || "Trip", days, start }
+  // Fewer days than other plans get is for the page to say, in words of ours.
+  if (searching && days >= 1) yield { type: "trip", area, name: plan.wholeTrip.name.trim().slice(0, 100) || area.name || "Trip", days, start, ...(mostDays < TRIP_DAYS && daysWanted > days && { wanted: Math.min(daysWanted, 365) }) }
   else if (count >= 1 || swaps.length > 0) {
     const kind = count >= 1 ? plan.more.kind : swaps[0]!.spot.kind
     const day = count < 1 ? numberOf(trip, swaps[0]!.day) : toFind[0] ? (numberOf(trip, trip.days.find((d) => d.stops.includes(toFind[0]!)) ?? null) ?? onDay) : onDay
@@ -804,7 +809,7 @@ async function* answer(db: Db, asked: Question, signal: AbortSignal, onUsed?: (u
     const costOf = (costEach?: number) => (agent && costEach !== undefined ? totalOf({ amount: costEach, currency: currencyOf(), people }) : null)
     // The browser would take a spare for a named place too, and that's not what they asked for.
     const noSpares = swaps.length > 0
-    for await (const event of planDays({ ...input, firstDay: start, outline }, days, posts, { agent, left: agent ? spendingOf(trip).left : undefined, costOf }, signal, onUsed)) {
+    for await (const event of planDays({ ...input, firstDay: start, outline, ...(daysWanted > days && { daysWanted }) }, days, posts, { agent, left: agent ? spendingOf(trip).left : undefined, costOf }, signal, onUsed)) {
       if (!noSpares || event.type !== "stop" || !event.stop.spare) yield event
     }
   } else if (count >= 1) {

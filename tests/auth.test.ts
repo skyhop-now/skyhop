@@ -128,11 +128,15 @@ describe("other websites", () => {
 })
 
 describe("password reset", () => {
+  /** Signing up sends an email too, to confirm the address: tests/confirm.test.ts. */
+  const resetsOnly = (mail: (url: unknown, init: RequestInit) => Promise<Response>) => async (url: unknown, init: RequestInit) =>
+    String(init.body).includes("/login?confirm=") ? Response.json({ id: "0" }) : mail(url, init)
+
   test("nobody can fill someone's inbox, also from many networks or with a second account for it", async () => {
     vi.stubEnv("RESEND_API_KEY", "key")
     vi.stubEnv("EMAIL_FROM", "SkyHop <hello@example.com>")
     const mail = vi.fn(async (_url: unknown, _init: RequestInit) => Response.json({ id: "1" }))
-    vi.stubGlobal("fetch", mail)
+    vi.stubGlobal("fetch", resetsOnly(mail))
     const own = await makeApp()
     const name = uid()
     const [first, second] = [await signUp(own, `${name}@example.com`), await signUp(own, `${name}+2@example.com`)]
@@ -148,7 +152,7 @@ describe("password reset", () => {
     vi.stubEnv("RESEND_API_KEY", "key")
     vi.stubEnv("EMAIL_FROM", "SkyHop <hello@example.com>")
     const mail = vi.fn(async (_url: unknown, _init: RequestInit) => Response.json({ id: "1" }))
-    vi.stubGlobal("fetch", mail)
+    vi.stubGlobal("fetch", resetsOnly(mail))
     const own = await makeApp()
     const who = await signUp(own)
     const visitor = browser(own)

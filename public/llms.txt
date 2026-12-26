@@ -5,7 +5,8 @@
 - It runs in the browser, on a computer or a phone. An app for Mac is coming soon.
 - It's in English, Spanish and Traditional Chinese.
 - You can start for free, without a card: plan on the map and ask Sky once.
-- Plus and Premium are paid plans that save your trips. Up to 5 people can plan a trip together, each with Plus or Premium.
+- The free plan saves one trip, uses OpenStreetMap, and lets you join a trip someone else hosts.
+- Plus and Premium are paid plans with Google Maps and more trips. A host on Plus can plan a trip with up to 5 people, on Premium with up to 10. Guests join for free.
 
 ## Pages
 

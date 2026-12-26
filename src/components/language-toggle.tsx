@@ -1,4 +1,4 @@
-import { useGoogle } from "@/lib/google"
+import { usesGoogle } from "@/lib/google"
 import { t, useLang } from "@/lib/i18n"
 import { chooseLang } from "@/lib/library"
 import { cn } from "@/lib/utils"
@@ -20,7 +20,7 @@ export function LanguageToggle({ className }: { className?: string }) {
       onClick={() => {
         chooseLang(LABELS[(LABELS.findIndex((l) => l.id === lang) + 1) % LABELS.length].id)
         // Google Maps can only be loaded in one language per visit.
-        if (useGoogle) location.reload()
+        if (usesGoogle()) location.reload()
       }}
       className={cn(
         "grid size-12 place-items-center rounded-xl border border-border bg-background text-sm font-semibold shadow-md outline-none transition-[background-color,scale] duration-150 ease-out hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[0.96] motion-reduce:active:scale-100 max-sm:w-10",
