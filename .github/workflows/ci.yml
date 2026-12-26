@@ -93,6 +93,31 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
+      - name: Apply migrations on Postgres
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        run: |
+          set -euo pipefail
+          test -f server/db/migrations/0012_confirm-email.sql
+          npm run db:migrate
+          node --input-type=module -e '
+            import pg from "pg"
+            const client = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl: false })
+            await client.connect()
+            const col = await client.query("select 1 from information_schema.columns where table_schema = '\''public'\'' and table_name = '\''user'\'' and column_name = '\''must_confirm'\''")
+            if (col.rowCount !== 1) {
+              console.error("migration 0012_confirm-email did not add user.must_confirm")
+              process.exit(1)
+            }
+            const applied = await client.query("select count(*)::int as n from drizzle.__drizzle_migrations")
+            console.log("Migrations applied:", applied.rows[0].n)
+            if (applied.rows[0].n < 13) {
+              console.error("Expected every committed migration, including 0012_confirm-email")
+              process.exit(1)
+            }
+            console.log("user.must_confirm is present after 0012_confirm-email")
+            await client.end()
+          '
       - name: Run tests
         run: |
           set -euo pipefail
@@ -101,10 +126,19 @@ jobs:
           plain=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/test-output.txt)
           ran=$(printf '%s\n' "$plain" | grep -c "✓ tests/postgres.test.ts > on real Postgres" || true)
           skipped=$(printf '%s\n' "$plain" | grep -cE "↓ tests/postgres.test.ts > on real Postgres|tests/postgres.test.ts > on real Postgres.*skipped" || true)
+          plans=$(printf '%s\n' "$plain" | grep -c "✓ tests/plans.test.ts" || true)
+          confirm=$(printf '%s\n' "$plain" | grep -c "✓ tests/confirm.test.ts" || true)
+          skipped_plans=$(printf '%s\n' "$plain" | grep -cE "↓ tests/(plans|confirm|maps)\.test\.ts" || true)
           echo "Postgres-only tests passed: $ran"
           echo "Postgres-only tests skipped: $skipped"
+          echo "Plan tests passed: $plans"
+          echo "Confirm-email tests passed: $confirm"
           if [ "$ran" -lt 12 ] || [ "$skipped" -ne 0 ]; then
             echo "Postgres-only tests did not all run. TEST_DATABASE_URL must be set so that suite is not skipped."
+            exit 1
+          fi
+          if [ "$plans" -lt 34 ] || [ "$confirm" -lt 13 ] || [ "$skipped_plans" -ne 0 ]; then
+            echo "Plan tests from main did not all run."
             exit 1
           fi
 
@@ -133,6 +167,7 @@ jobs:
       - name: Fail if the schema has no matching migration
         run: |
           set -euo pipefail
+          test -f server/db/migrations/0012_confirm-email.sql
           npx drizzle-kit generate
           if [ -n "$(git status --porcelain -- server/db/migrations)" ]; then
             echo "server/db/schema.ts changed without a committed migration. Run npm run db:generate and commit what it writes."
