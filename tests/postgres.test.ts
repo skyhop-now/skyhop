@@ -5,7 +5,8 @@
 import { sql } from "drizzle-orm"
 import { beforeAll, describe, expect, it } from "vitest"
 import type { Tx } from "../server/db/client.js"
-import { user } from "../server/db/schema.js"
+import { addCost, costNanos, nanosOf } from "../server/cost.js"
+import { subscription, user } from "../server/db/schema.js"
 import type { FullItinerary } from "../shared/api.js"
 import { PASSWORD, aDay, aLeg, aPlace, browser, contents, dayOf, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, read, refused, signUp, uid, type TestApp } from "./helpers.js"
 
@@ -144,14 +145,31 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("on real Postgres", () => {
     expect((await getMe(who)).settings.language).toBe("zh")
   })
 
+  it("adds overlapping Sky costs without losing any", async () => {
+    const who = await signUp(t)
+    await Promise.all(Array.from({ length: 20 }, () => addCost(t.db, who.id, 1000)))
+    expect(await costNanos(t.db, who.id)).toBe(20_000)
+    expect(await count(sql`select count(*) n from sky_cost where user_id = ${who.id}`)).toBe(1)
+  })
+
+  it("marks the internal margin once when overlapping answers cross it", async () => {
+    const who = await signUp(t)
+    await t.db.insert(subscription).values({ userId: who.id, plan: "premium" })
+    await addCost(t.db, who.id, nanosOf(9.4), { plan: "premium" })
+    await Promise.all(Array.from({ length: 20 }, () => addCost(t.db, who.id, nanosOf(0.02), { plan: "premium" })))
+    expect(await costNanos(t.db, who.id)).toBe(nanosOf(9.4) + 20 * nanosOf(0.02))
+    expect(await count(sql`select count(*) n from sky_cost where user_id = ${who.id} and margin_alerted_at is not null`)).toBe(1)
+  })
+
   it("deletes everything someone had with their account, and nothing of anyone else's", async () => {
     const [who, other] = [await signUp(t), await signUp(t)]
     const [mine, theirs] = [await newItinerary(who, fullTrip()), await newItinerary(other, fullTrip())]
+    await addCost(t.db, who.id, 1000)
     await refused(other.get(`/itineraries/${mine.id}`), 404)
     await ok(who.post("/auth/delete-user", { password: PASSWORD }))
     await refused(who.get("/me"), 401)
     expect(await count(sql`select count(*) n from "user" where id = ${who.id}`)).toBe(0)
-    for (const table of ["session", "account", "user_settings", "avatar", "itinerary"]) {
+    for (const table of ["session", "account", "user_settings", "avatar", "itinerary", "sky_cost"]) {
       expect(await count(sql`select count(*) n from ${sql.identifier(table)} where user_id = ${who.id}`), table).toBe(0)
     }
     for (const table of ["category", "place", "day", "day_stop", "travel_leg"]) {

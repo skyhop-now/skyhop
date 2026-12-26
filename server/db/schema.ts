@@ -179,6 +179,29 @@ export const usage = pgTable(
   (t) => [primaryKey({ columns: [t.key, t.period] }), index("usage_user_idx").on(t.userId), index("usage_at_idx").on(t.at), check("usage_count_check", sql`${t.count} >= 0`)],
 ).enableRLS()
 
+/**
+ * What Sky is estimated to have cost for one person in one allowance window, in nanodollars (10⁻⁹ USD).
+ * Gemini tokens and the Google Maps lookups of that window's answers. Postgres is the source of truth for the fair-use cap.
+ * Subscriptions use a UTC calendar month (`YYYY-MM`). A Trip Pass can use `pass:<order id>` for its own [start, end).
+ */
+export const skyCost = pgTable(
+  "sky_cost",
+  {
+    userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    /** A calendar month `YYYY-MM`, or `pass:<order id>` for a Trip Pass window. */
+    period: text("period").notNull(),
+    nanos: bigint("nanos", { mode: "number" }).notNull(),
+    /** Set once, in the same transaction as the increment that first crossed the internal margin. */
+    marginAlertedAt: at("margin_alerted_at"),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.period] }),
+    check("sky_cost_nanos_check", sql`${t.nanos} >= 0`),
+    check("sky_cost_period_check", sql`${t.period} ~ '^[0-9]{4}-[0-9]{2}$' or ${t.period} ~ '^pass:[A-Za-z0-9_-]{1,80}$'`),
+  ],
+).enableRLS()
+
 // ---- Trips ----
 // Ids inside an itinerary are only unique there ("stays", "eat" and "destinations" are in every one, and an
 // exported file can be imported twice), so its tables are keyed by (itinerary_id, id).

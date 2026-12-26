@@ -80,6 +80,24 @@ describe("the server", () => {
     await ask(b, SPAIN)
     expect(sent.length > 0 && sent.every((s) => s.properties.$process_person_profile)).toBe(true)
   })
+  test("counts an internal fair-use margin once, without saying who or how much", async () => {
+    vi.stubEnv("SKYHOP_PLANS", "on")
+    const { b, email } = await join(US)
+    const { user } = await me(b)
+    const { skyCost, subscription } = await import("../server/db/schema.js")
+    const { nanosOf } = await import("../server/cost.js")
+    await t.db.insert(subscription).values({ userId: user.id, plan: "premium" })
+    await t.db.insert(skyCost).values({ userId: user.id, period: new Date().toISOString().slice(0, 7), nanos: nanosOf(9.5) })
+    sent = []
+    expect((await ask(b, US)).status).toBe(200)
+    expect(sent.filter((s) => s.event === "fair use margin")).toHaveLength(1)
+    expect(sent.find((s) => s.event === "fair use margin")?.properties).toMatchObject({ plan: "premium" })
+    const all = JSON.stringify(sent)
+    for (const secret of [email, user.id, "Secret"]) expect(all).not.toContain(secret)
+    sent = []
+    expect((await ask(b, US)).status).toBe(200)
+    expect(sent.filter((s) => s.event === "fair use margin")).toHaveLength(0)
+  })
   test("counts the limit someone reached", async () => {
     vi.stubEnv("SKYHOP_PLANS", "on")
     const { b } = await join(US)

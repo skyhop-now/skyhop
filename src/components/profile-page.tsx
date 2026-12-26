@@ -175,7 +175,7 @@ function YourPlan() {
         </div>
       </div>
       <Row title={t("Questions For Sky")}>
-        <span className="text-sm text-muted-foreground">{!sky ? t("Unlimited") : sky.per === "once" ? t("{n} of {max} left", { n: sky.left, max: sky.max }) : t("{n} of {max} left this month", { n: sky.left, max: sky.max })}</span>
+        <span className="text-sm text-muted-foreground">{!sky ? t("Unlimited within fair use") : sky.per === "once" ? t("{n} of {max} left", { n: sky.left, max: sky.max }) : t("{n} of {max} left this month", { n: sky.left, max: sky.max })}</span>
       </Row>
       <Row title={t("Saving Trips")}>
         <span className="text-sm text-muted-foreground">{access.trips === 1 ? t("1 itinerary") : t("Included")}</span>
