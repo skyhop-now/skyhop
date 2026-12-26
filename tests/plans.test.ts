@@ -60,12 +60,30 @@ const changes = (id: string): [method: string, url: string, body?: unknown][] =>
   ["PUT", `/itineraries/${id}/days/d9/route`, { placeIds: [], legs: [] }],
 ]
 
+describe("Google Maps", () => {
+  test("is only for plans that pay for it: Free gets OpenStreetMap, without ratings and photos", async () => {
+    expect((await getMe(who)).access).toMatchObject({ plan: "free", maps: "open", ratings: false })
+    await give(who, "plus")
+    expect((await getMe(who)).access).toMatchObject({ plan: "plus", maps: "google", ratings: true })
+    await give(who, "premium")
+    expect((await getMe(who)).access).toMatchObject({ plan: "premium", maps: "google", ratings: true })
+    // Ended: back to what Free has.
+    await give(who, "premium", new Date(Date.now() - 1000))
+    expect((await getMe(who)).access).toMatchObject({ plan: "free", maps: "open", ratings: false })
+  })
+
+  test("nothing a request says changes it", async () => {
+    await who.send("PATCH", "/me/settings", { maps: "google", ratings: true, access: { maps: "google", ratings: true } })
+    expect((await getMe(who)).access).toMatchObject({ maps: "open", ratings: false })
+  })
+})
+
 describe("before the plans start", () => {
   test.each(["", "off", " OFF ", "false"])("everyone can save and ask: %o", async (value) => {
     vi.stubEnv("SKYHOP_PLANS", value)
     await newItinerary(who, fullTrip())
     expect(await ask(who)).toBe(200)
-    expect((await getMe(who)).access).toEqual({ plan: null, endsAt: null, renewsAt: null, paid: false, saves: true, sky: { max: 30, left: 29, per: "day" } })
+    expect((await getMe(who)).access).toEqual({ plan: null, endsAt: null, renewsAt: null, paid: false, saves: true, maps: "google", ratings: true, sky: { max: 30, left: 29, per: "day" } })
   })
 
   test("a typing mistake turns them on, not off", async () => {
@@ -150,7 +168,7 @@ describe("getting a plan", () => {
   test("ends at its time, at once", async () => {
     const endsAt = new Date(Date.now() + 60_000)
     await give(who, "premium", endsAt)
-    expect((await getMe(who)).access).toEqual({ plan: "premium", endsAt: endsAt.toISOString(), renewsAt: null, paid: false, saves: true, sky: null })
+    expect((await getMe(who)).access).toEqual({ plan: "premium", endsAt: endsAt.toISOString(), renewsAt: null, paid: false, saves: true, maps: "google", ratings: true, sky: null })
     await give(who, "premium", new Date(Date.now() - 1000))
     expect((await getMe(who)).access).toMatchObject({ plan: "free", endsAt: null, saves: false })
     await needsPlan(who.post("/itineraries", { id: uid(), name: "New" }))

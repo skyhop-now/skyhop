@@ -1,6 +1,6 @@
 import { and, eq, gt, isNotNull, isNull, lt, or } from "drizzle-orm"
 import { createMiddleware } from "hono/factory"
-import type { Access, Plan } from "../shared/api.js"
+import { TRIP_DAYS, TRIP_DAYS_FREE, type Access, type Plan } from "../shared/api.js"
 import type { Db } from "./db/client.js"
 import { subscription, user } from "./db/schema.js"
 import { ApiFailure, type Env } from "./http.js"
@@ -9,18 +9,23 @@ import { canPay, paidBy } from "./polar.js"
 import { lockUser } from "./session.js"
 import { countOf, countOne, inbox, scrambled, today, uncountOne } from "./usage.js"
 
+/** Google Maps is paid for each place that's looked up, in the browser, where nothing counts it. So Free gets OpenStreetMap, and fewer days from Sky, whose places are found on Google. */
+type Maps = { maps: Access["maps"]; ratings: boolean; /** The most days Sky plans at once. */ tripDays: number }
+const GOOGLE_MAPS: Maps = { maps: "google", ratings: true, tripDays: TRIP_DAYS }
+const OPEN_MAPS: Maps = { maps: "open", ratings: false, tripDays: TRIP_DAYS_FREE }
+
 /**
  * What each plan allows. The server decides it for every request from its own tables: nothing the browser sends has a say,
  * and what the app hides or shows is only a courtesy. Prices and promises are in src/landing/pricing.tsx.
  */
-const PLANS: Record<Plan, { saves: boolean; /** Hears about others' changes at once, not by asking. A host's also counts for those in their trip. */ live: boolean; /** Questions for Sky. Null: as many as they like. */ sky: { max: number; per: "once" | "month" } | null }> = {
-  free: { saves: false, live: false, sky: { max: 1, per: "once" } },
-  plus: { saves: true, live: false, sky: { max: 100, per: "month" } },
-  premium: { saves: true, live: true, sky: null },
+const PLANS: Record<Plan, { saves: boolean; /** Hears about others' changes at once, not by asking. A host's also counts for those in their trip. */ live: boolean; /** Questions for Sky. Null: as many as they like. */ sky: { max: number; per: "once" | "month" } | null } & Maps> = {
+  free: { saves: false, live: false, sky: { max: 1, per: "once" }, ...OPEN_MAPS },
+  plus: { saves: true, live: false, sky: { max: 100, per: "month" }, ...GOOGLE_MAPS },
+  premium: { saves: true, live: true, sky: null, ...GOOGLE_MAPS },
 }
 
 /** Until the plans start, everyone can save and ask this much. */
-const BEFORE = { saves: true, live: false, sky: { max: 30, per: "day" } } as const
+const BEFORE = { saves: true, live: false, sky: { max: 30, per: "day" }, ...GOOGLE_MAPS } as const
 /** For every plan, also Premium. Nobody types this fast: it stops programs, which would cost a lot very quickly. */
 const PER_HOUR = 60
 /** The same for a whole day, far more than planning a trip takes. */
@@ -143,13 +148,15 @@ async function rulesFor(db: Db, userId: string) {
 /** What the app shows. It's worked out again for each request that needs it. */
 export async function accessOf(db: Db, who: Person): Promise<Access> {
   await catchUp(db, who.id)
-  const { plan, endsAt, renewsAt, paid, saves, sky } = await rulesFor(db, who.id)
+  const { plan, endsAt, renewsAt, paid, saves, maps, ratings, sky } = await rulesFor(db, who.id)
   return {
     plan,
     endsAt: endsAt?.toISOString() ?? null,
     renewsAt: renewsAt?.toISOString() ?? null,
     paid,
     saves,
+    maps,
+    ratings,
     sky: sky && { max: sky.max, per: sky.per, left: Math.max(0, sky.max - (await countOf(db, skyCounter(who, sky.per)))) },
   }
 }
@@ -174,6 +181,9 @@ export const requireSaving = createMiddleware<Env>(async (c, next) => {
   if (!isAllowed && !(await rulesFor(c.var.db, c.var.user.id)).saves) throw new ApiFailure("plan_required", NO_SAVING)
   await next()
 })
+
+/** The most days Sky plans at once for them. */
+export const tripDaysOf = async (db: Db, userId: string) => (await rulesFor(db, userId)).tripDays
 
 /** Counts a question for Sky, or refuses it. Gives back how to undo that, for when Sky couldn't answer, and their plan. */
 export async function spendQuestion(db: Db, who: Person, ip: string): Promise<{ giveBack: () => Promise<void>; plan: Plan | null }> {

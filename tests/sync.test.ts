@@ -19,7 +19,7 @@ class FakeStorage {
   }
 }
 
-const ACCESS: Access = { plan: null, endsAt: null, renewsAt: null, paid: false, saves: true, sky: { max: 30, left: 30, per: "day" } }
+const ACCESS: Access = { plan: null, endsAt: null, renewsAt: null, paid: false, saves: true, maps: "google", ratings: true, sky: { max: 30, left: 30, per: "day" } }
 
 type Change = { method: string; path: string; body?: unknown }
 type Sent = Change[]
@@ -549,7 +549,7 @@ describe("with an account", () => {
   }
   const lines = (sent: Sent) => sent.map((c) => `${c.method} ${c.path}`)
 
-  const FREE: Access = { plan: "free", endsAt: null, renewsAt: null, paid: false, saves: false, sky: { max: 1, left: 1, per: "once" } }
+  const FREE: Access = { plan: "free", endsAt: null, renewsAt: null, paid: false, saves: false, maps: "open", ratings: false, sky: { max: 1, left: 1, per: "once" } }
 
   test("on Free, trips stay in this tab, and everything is saved after an upgrade", async () => {
     const saved = [blank("a", { name: "Saved before" })]
@@ -578,7 +578,7 @@ describe("with an account", () => {
 
     // Then they get Plus.
     await reloaded()
-    const plus = await open(saved, null, false, { ...FREE, plan: "plus", saves: true })
+    const plus = await open(saved, null, false, { ...FREE, plan: "plus", saves: true, maps: "google", ratings: true })
     await plus.done(2)
     expect(lines(plus.sent)).toEqual(["POST /itineraries", `POST /itineraries/${currentId}/days`])
     expect(sessionStorage.length).toBe(0)

@@ -311,6 +311,8 @@ const SkyArea = z.object({
 
 /** The most days Sky plans at once. */
 export const TRIP_DAYS = 7
+/** The same on Free, where every place of the one answer is still looked up on Google Maps. */
+export const TRIP_DAYS_FREE = 3
 const DayNumber = z.number().int().min(1).max(60)
 /** A new stop, in the order of the day. */
 export const TripStop = z.object({
@@ -428,7 +430,7 @@ export const SkyEvent = z.discriminatedUnion("type", [
     category: text(100),
   }),
   /** They asked for a whole trip. Its stops follow, and the browser saves each one it finds. */
-  z.object({ type: z.literal("trip"), area: SkyArea, /** Also of its category. */ name: text(100).trim().min(1), days: z.number().int().min(1).max(TRIP_DAYS), /** Of the first day. */ start: Day.shape.date }),
+  z.object({ type: z.literal("trip"), area: SkyArea, /** Also of its category. */ name: text(100).trim().min(1), days: z.number().int().min(1).max(TRIP_DAYS), /** Of the first day. */ start: Day.shape.date, /** How many days they asked for, when their plan gets fewer than that and fewer than others. */ wanted: z.number().int().min(2).max(365).optional() }),
   z.object({ type: z.literal("stop"), stop: TripStop }),
   /** They asked for a change to what's there. Done in this order. */
   z.object({ type: z.literal("edit"), edits: z.array(SkyEdit).min(1).max(100) }),
@@ -502,6 +504,10 @@ export type Access = {
   /** Whether they pay for it themselves, so they can change or cancel it. */
   paid: boolean
   saves: boolean
+  /** Whose map and search they get: Google's, or OpenStreetMap's, which costs us nothing. */
+  maps: "google" | "open"
+  /** Whether they see Google's ratings, photos and reviews of places. */
+  ratings: boolean
   /** Questions for Sky. Null: no limit. */
   sky: { max: number; left: number; per: "once" | "day" | "month" } | null
 }

@@ -1,9 +1,9 @@
 /** Asking Sky. */
 import { PLATFORMS } from "../server/monid.js"
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
-import { skySearch } from "../server/db/schema.js"
+import { skySearch, subscription } from "../server/db/schema.js"
 import { partsOf } from "../server/gemini.js"
-import { SkyEvent } from "../shared/api.js"
+import { SkyEvent, TRIP_DAYS_FREE } from "../shared/api.js"
 import { browser, makeApp, refused, signUp, type Person, type TestApp } from "./helpers.js"
 
 let t: TestApp
@@ -369,6 +369,42 @@ describe("with keys", () => {
       const sent = asked.gemini.slice(1).map((body) => JSON.parse(JSON.parse(body).contents[0].parts[0].text))
       expect(sent.map((s) => s.dayToPlan)).toEqual([1, 2, 3, 4, 5, 6, 7])
       expect(sent[0].outline).toHaveLength(7)
+    })
+
+    describe("on Free", () => {
+      const day = (n: number) => gemini({ answer: `Day ${n}.`, stops: [stop(`Sight ${n}`)] })
+      const sentTo = (body: string) => JSON.parse(JSON.parse(body).contents[0].parts[0].text)
+      beforeEach(() => vi.stubEnv("SKYHOP_PLANS", "on"))
+
+      // As Gemini should answer, and as it would if it didn't keep to the limit: the server cuts it either way.
+      test.each([{ days: 3, wanted: 7 }, { days: 7 }])("is three days at most, and says how many were asked for: %o", async (wants) => {
+        const asked = services([gemini({ ...fresh(), wholeTrip: { ...wants, name: "A week in Osaka", start: "", outline } }), ...Array.from({ length: 7 }, (_, i) => day(i + 1))])
+        const events = await eventsOf(await who.post("/chat", QUESTION))
+        expect(TRIP_DAYS_FREE).toBe(3)
+        expect(events).toContainEqual({ type: "trip", area: plan.area, name: "A week in Osaka", days: 3, start: "", wanted: 7 })
+        expect(names(events)).toEqual(["1 Sight 1", "2 Sight 2", "3 Sight 3"])
+        // One call to plan and one for each day: no more is paid for.
+        expect(asked.gemini).toHaveLength(4)
+        expect(sentTo(asked.gemini[0]!).mostDays).toBe(3)
+        expect(asked.gemini.slice(1).map((body) => [sentTo(body).outline.length, sentTo(body).daysWanted])).toEqual(Array(3).fill([3, 7]))
+      })
+
+      test("says nothing more when that's all they asked for", async () => {
+        services([gemini({ ...fresh(), wholeTrip: { days: 2, name: "Osaka", start: "", outline } }), day(1), day(2)])
+        const trip = (await eventsOf(await who.post("/chat", QUESTION))).find((e) => e.type === "trip")
+        expect(trip).toMatchObject({ days: 2 })
+        expect(trip).not.toHaveProperty("wanted")
+      })
+
+      test.each(["plus", "premium"] as const)("but a week on %s, where being cut to seven is for Sky to say", async (paid) => {
+        await t.db.insert(subscription).values({ userId: who.id, plan: paid })
+        const asked = services([gemini({ ...fresh(), wholeTrip: { days: 30, name: "A month in Osaka", start: "", outline } }), ...Array.from({ length: 7 }, (_, i) => day(i + 1))])
+        const trip = (await eventsOf(await who.post("/chat", QUESTION))).find((e) => e.type === "trip")
+        expect(trip).toMatchObject({ days: 7 })
+        expect(trip).not.toHaveProperty("wanted")
+        expect(sentTo(asked.gemini[0]!).mostDays).toBe(7)
+        expect(sentTo(asked.gemini[1]!).daysWanted).toBe(30)
+      })
     })
 
     test("a place another day has already makes way for its spare, at the same point", async () => {

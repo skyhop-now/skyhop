@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react"
-import { useGoogle } from "./google"
+import { showsRatings } from "./google"
 import { placesLibrary } from "./google-photos"
 
 /** What people on Google Maps give a place, from 1 to 5, and how many of them did. */
@@ -17,13 +17,18 @@ const subscribe = (listener: () => void) => {
 /** Asking for these makes a lookup dearer, so they come along with one that's made anyway where that's possible. */
 export const RATING_FIELDS = ["rating", "userRatingCount"]
 
+/** What to ask for along with a place: nothing on a plan without ratings, which keeps the lookup cheaper. */
+export const ratingFields = () => (showsRatings() ? RATING_FIELDS : [])
+
 export function keepRating({ id, rating, userRatingCount }: Pick<google.maps.places.Place, "id" | "rating" | "userRatingCount">) {
+  // It wasn't asked for, which doesn't mean that nobody rated it: a plan with ratings looks it up.
+  if (!showsRatings()) return
   ratings.set(id, rating && userRatingCount ? { stars: rating, count: userRatingCount } : null)
   listeners.forEach((tell) => tell())
 }
 
 export async function loadRating(id: string) {
-  if (ratings.has(id) || asked.has(id)) return
+  if (!showsRatings() || ratings.has(id) || asked.has(id)) return
   asked.add(id)
   try {
     const { Place } = await placesLibrary(AbortSignal.timeout(10_000))
@@ -39,7 +44,7 @@ export async function loadRating(id: string) {
 export function useRating(id: string | undefined, wanted: boolean): Rating | null {
   const rating = useSyncExternalStore(subscribe, () => (id && ratings.get(id)) || null)
   useEffect(() => {
-    if (useGoogle && wanted && id) void loadRating(id)
+    if (showsRatings() && wanted && id) void loadRating(id)
   }, [id, wanted])
   return rating
 }

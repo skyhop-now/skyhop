@@ -674,6 +674,7 @@ export const es: Record<keyof typeof zh, string> = {
   "Budget: about {planned} of {budget} is planned, {left} left.": "Presupuesto: hay planeados unos {planned} de {budget}, quedan {left}.",
   "Budget: about {planned} is planned, {over} over the {budget} you set.": "Presupuesto: hay planeados unos {planned}, {over} más que los {budget} que fijaste.",
   "Some of these costs are estimates.": "Algunos de estos costes son estimaciones.",
+  "You asked for {wanted} days. On Free, Sky plans up to {days} at once, and up to {most} on Plus and Premium.": "Pediste {wanted} días. En el plan gratis, Sky planifica hasta {days} a la vez, y hasta {most} en Plus y Premium.",
   "Not counted, in another currency: {list}.": "Sin contar, en otra moneda: {list}.",
   "See it on {site}": "Verlo en {site}",
   "Sky can't answer yet.": "Sky aún no puede responder.",

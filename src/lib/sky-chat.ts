@@ -36,6 +36,8 @@ export type Turn = {
   undone?: boolean
   /** Where the budget stood after it, if it changed. */
   budget?: string
+  /** It planned fewer days than they asked for, as their plan gets no more. */
+  fewer?: { days: number; wanted: number }
 }
 
 export type Chat = { id: string; /** When something was last asked. */ at: number; turns: Turn[] }

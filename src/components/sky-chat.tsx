@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from "react"
 import { CheckIcon, Loader2Icon, PaperclipIcon, SquarePenIcon } from "lucide-react"
+import { TRIP_DAYS } from "@shared/api"
 import { Button } from "@/components/ui/button"
 import type { SkyState } from "@/hooks/use-sky"
 import { t, tr, type Message } from "@/lib/i18n"
@@ -66,7 +67,7 @@ export function SkyChat({ sky }: { sky: SkyState }) {
 }
 
 function TurnView({ turn, step, sky }: { turn: Turn; step: Message | null; sky: SkyState }) {
-  const { question, files, answer, spots, missing, planned, error, kept = [], undone, budget } = turn
+  const { question, files, answer, spots, missing, planned, error, kept = [], undone, budget, fewer } = turn
   const access = useAccess()
   const isUsedUp = !!access?.plan && access.sky?.left === 0 && turn === sky.turns.at(-1)
   return (
@@ -111,6 +112,7 @@ function TurnView({ turn, step, sky }: { turn: Turn; step: Message | null; sky: 
       {!step && saysMissing(turn) && <p className="text-xs text-muted-foreground">{t("Couldn't find on the map: {names}", { names: missing.join(", ") })}</p>}
       {!step && kept.length > 0 && <p className="text-xs text-muted-foreground">{t("Not replaced: {names}", { names: kept.join(", ") })}</p>}
       {budget && !undone && <p className="wrap-anywhere">{budget}</p>}
+      {fewer && <p className="text-xs text-muted-foreground">{t("You asked for {wanted} days. On Free, Sky plans up to {days} at once, and up to {most} on Plus and Premium.", { ...fewer, most: TRIP_DAYS })}</p>}
       {sky.undoable?.turnId === turn.id && (
         <Button
           variant="outline"

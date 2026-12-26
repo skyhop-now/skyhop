@@ -670,6 +670,7 @@ export const zh = {
   "Budget: about {planned} of {budget} is planned, {left} left.": "預算：{budget} 中已規劃約 {planned}，還剩 {left}。",
   "Budget: about {planned} is planned, {over} over the {budget} you set.": "預算：已規劃約 {planned}，比你設定的 {budget} 超出 {over}。",
   "Some of these costs are estimates.": "其中部分費用是估計值。",
+  "You asked for {wanted} days. On Free, Sky plans up to {days} at once, and up to {most} on Plus and Premium.": "你想規劃 {wanted} 天。免費方案的 Sky 一次最多規劃 {days} 天，Plus 和 Premium 最多 {most} 天。",
   "Not counted, in another currency: {list}.": "未計入其他幣別：{list}。",
   "See it on {site}": "在 {site} 上查看",
   "Sky can't answer yet.": "Sky 暫時無法回答。",

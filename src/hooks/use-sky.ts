@@ -245,6 +245,7 @@ export function useSky(itineraryId: string, tripName: string, places: Place[], d
         if (event.type === "stop") setStep(planned === "trip" ? STEPS.days : STEPS.locating)
         if (event.type === "hotels") showHotels(event.hotels)
         await changes.take(event)
+        if (event.type === "trip" && event.wanted) update(() => ({ fewer: { days: event.days, wanted: event.wanted! } }))
         if (event.type === "trip" || event.type === "more") {
           planned = event.type
           setFocus([event.area])

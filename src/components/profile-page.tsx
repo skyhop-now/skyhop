@@ -16,7 +16,7 @@ import { changeUser, useUser } from "@/hooks/use-user"
 import { ApiRequestError, deleteAvatar, errorText, openPortal, updateMe, uploadAvatar } from "@/lib/api"
 import { authClient, failureOf, failureText } from "@/lib/auth-client"
 import { avatarImage } from "@/lib/avatar-image"
-import { useGoogle } from "@/lib/google"
+import { usesGoogle } from "@/lib/google"
 import { locale, t, tr, useLang } from "@/lib/i18n"
 import { chooseLang, useAccess } from "@/lib/library"
 import { chooseMetrics, nobody, useMetrics } from "@/lib/metrics"
@@ -86,7 +86,7 @@ export function ProfilePage() {
               onChange={(next) => {
                 chooseLang(next)
                 // Google Maps can only be loaded in one language per visit.
-                if (useGoogle) location.reload()
+                if (usesGoogle()) location.reload()
               }}
             />
           </Row>

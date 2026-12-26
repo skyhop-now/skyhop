@@ -5,6 +5,7 @@ import type { Access, Display, FullItinerary, ItinerarySummary, Settings, Trip, 
 import type { z } from "zod"
 import { acceptInvitation, ApiRequestError, createItinerary as sendItinerary, errorText, getItineraries, getItinerary, getMe, getVersion, joinWithCode, makeCode, removePeople, sendInvitation, updateMe, updateSettings, uploadAvatar } from "./api"
 import { applyChange, cleanItineraryName, downloadItinerary, newItinerary, toTrip, type Itinerary } from "./itinerary"
+import { chooseMaps, mapsFor } from "./google"
 import { defaultName, getLang, msg, setLang, t, type Lang } from "./i18n"
 import { lookAgain } from "./presence"
 import { PLAN_NAMES } from "./plans"
@@ -241,6 +242,8 @@ async function begin() {
   const access = polar && polar !== "waiting" ? polar.access : me.access
   if (polar === "waiting") toast.info(t("Your payment is on its way"), { description: t("Your plan starts as soon as it arrives. This can take a few minutes.") })
   else if (polar?.isNew && access.plan && access.plan !== "free") toast.success(t("You're on {plan}", { plan: t(PLAN_NAMES[access.plan]) }))
+  // Before the planner shows, which picks its map by this.
+  chooseMaps(access)
   moveWaiting(userId, access.saves)
   prefs = openBox(userId)
   box = access.saves ? prefs : holdOutbox(userId)
@@ -293,6 +296,8 @@ export async function refreshAccess() {
   if (!me || !data || me.user.id !== prefs.userId) return
   // Their trips are kept somewhere else now. Starting over moves what's in this tab.
   if (me.access.saves !== data.access.saves) return location.reload()
+  // Another map, which a page can't swap for the one it has.
+  if (JSON.stringify(mapsFor(me.access)) !== JSON.stringify(mapsFor(data.access))) return location.reload()
   set({ access: me.access })
 }
 
