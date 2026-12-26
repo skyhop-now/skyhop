@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import { FIRST_CATEGORIES, Language, LIMITS, StayFilters, UpdateSettings } from "../../shared/api"
 import type { Access, Display, FullItinerary, ItinerarySummary, Settings, Trip, Whom } from "@shared/api"
 import type { z } from "zod"
-import { acceptInvitation, ApiRequestError, createItinerary as sendItinerary, errorText, getItineraries, getItinerary, getMe, getVersion, joinWithCode, makeCode, removePeople, sendInvitation, updateMe, updateSettings, uploadAvatar } from "./api"
+import { acceptInvitation, ApiRequestError, CONFIRMED_KEY, createItinerary as sendItinerary, errorText, getItineraries, getItinerary, getMe, getVersion, joinWithCode, makeCode, removePeople, sendInvitation, updateMe, updateSettings, uploadAvatar } from "./api"
 import { applyChange, cleanItineraryName, downloadItinerary, newItinerary, toTrip, type Itinerary } from "./itinerary"
 import { defaultName, getLang, msg, setLang, t, type Lang } from "./i18n"
 import { lookAgain } from "./presence"
@@ -288,7 +288,7 @@ async function openStarter(items: Item[]) {
 
 /** Looks again at what their plan allows, after asking Sky or after getting another plan. */
 export async function refreshAccess() {
-  if (!data?.access.plan) return
+  if (!data?.access.plan && !data?.access.mustConfirm) return
   const me = await getMe().catch(() => null) // offline: next time
   if (!me || !data || me.user.id !== prefs.userId) return
   // Their trips are kept somewhere else now. Starting over moves what's in this tab.
@@ -350,10 +350,16 @@ export async function catchUp(id: string) {
 
 /** Keeps up while the page is open. Returns how to stop. */
 export function follow() {
-  const looked = () => void (document.hidden || refresh())
+  const looked = () => {
+    if (document.hidden) return
+    void refresh()
+    // They may have confirmed their address somewhere else. On Free, refresh() looks already.
+    if (data?.access.mustConfirm && box === prefs) void refreshAccess()
+  }
   const stored = (e: StorageEvent) => {
     if (!data) return
     if (e.key === DROPPED_KEY) void reload()
+    if (e.key === CONFIRMED_KEY) void refreshAccess()
     // Someone else logged in, in another tab.
     if (e.key === USER_KEY && e.newValue && e.newValue !== box.userId) location.reload()
   }

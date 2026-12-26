@@ -3,6 +3,7 @@ import { createMiddleware } from "hono/factory"
 import type { Access, Plan } from "../shared/api.js"
 import type { Db } from "./db/client.js"
 import { subscription, user } from "./db/schema.js"
+import { mustConfirm } from "./confirm.js"
 import { ApiFailure, type Env } from "./http.js"
 import { count } from "./metrics.js"
 import { canPay, paidBy } from "./polar.js"
@@ -38,6 +39,7 @@ const MONTH_USED = "You've reached this month's limit for Sky. It starts again n
 const DAY_USED = "That's a lot of questions for one day. Try again tomorrow."
 const HOUR_USED = "That's a lot of questions in one hour. Try again a little later."
 const NETWORK_USED = "Too many free tries from this network today. Try again tomorrow."
+const UNCONFIRMED = "Confirm your email address to ask Sky."
 const UNPAID_USED = "Sky has answered a lot of free questions today. Try again tomorrow."
 
 /** SKYHOP_PLANS turns the plans on. Anything that isn't clearly "off" does, so a typing mistake never gives them away. */
@@ -140,6 +142,9 @@ async function rulesFor(db: Db, userId: string) {
   return { ...has, ...PLANS[has.plan] }
 }
 
+/** Plus or Premium, also one we gave them. */
+const pays = (plan: Plan | null) => plan === "plus" || plan === "premium"
+
 /** What the app shows. It's worked out again for each request that needs it. */
 export async function accessOf(db: Db, who: Person): Promise<Access> {
   await catchUp(db, who.id)
@@ -151,6 +156,7 @@ export async function accessOf(db: Db, who: Person): Promise<Access> {
     paid,
     saves,
     sky: sky && { max: sky.max, per: sky.per, left: Math.max(0, sky.max - (await countOf(db, skyCounter(who, sky.per)))) },
+    mustConfirm: !pays(plan) && (await mustConfirm(db, who.id)),
   }
 }
 
@@ -177,10 +183,12 @@ export const requireSaving = createMiddleware<Env>(async (c, next) => {
 
 /** Counts a question for Sky, or refuses it. Gives back how to undo that, for when Sky couldn't answer, and their plan. */
 export async function spendQuestion(db: Db, who: Person, ip: string): Promise<{ giveBack: () => Promise<void>; plan: Plan | null }> {
+  const { sky, plan } = await rulesFor(db, who.id)
+  // Before anything is counted. An address is free to make up, and an answer isn't.
+  if (!pays(plan) && (await mustConfirm(db, who.id))) throw new ApiFailure("unconfirmed", UNCONFIRMED)
   // First, and never given back, so asking again and again after a refusal or an error stops too.
   if (!(await countOne(db, { key: `sky-hour:${who.id}`, period: new Date().toISOString().slice(0, 13), userId: who.id }, PER_HOUR))) throw new ApiFailure("limit_reached", HOUR_USED)
   if (!(await countOne(db, { key: `sky-day:${who.id}`, period: today(), userId: who.id }, PER_DAY))) throw new ApiFailure("limit_reached", DAY_USED)
-  const { sky, plan } = await rulesFor(db, who.id)
   if (!sky) return { giveBack: async () => {}, plan }
   const counter = skyCounter(who, sky.per)
   if (!(await countOne(db, counter, sky.max))) {

@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
+import { toast } from "sonner"
 import { CheckIcon, Loader2Icon, PaperclipIcon, SquarePenIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import type { SkyState } from "@/hooks/use-sky"
 import { t, tr, type Message } from "@/lib/i18n"
-import { useAccess } from "@/lib/library"
+import { errorText, sendConfirmation } from "@/lib/api"
+import { refreshAccess, useAccess } from "@/lib/library"
 import { seePlans } from "@/lib/plans"
 import { formatPrice } from "@/lib/hotels"
 import { priceNow, saysMissing, type Turn } from "@/lib/sky-chat"
@@ -68,7 +70,11 @@ export function SkyChat({ sky }: { sky: SkyState }) {
 function TurnView({ turn, step, sky }: { turn: Turn; step: Message | null; sky: SkyState }) {
   const { question, files, answer, spots, missing, planned, error, kept = [], undone, budget } = turn
   const access = useAccess()
-  const isUsedUp = !!access?.plan && access.sky?.left === 0 && turn === sky.turns.at(-1)
+  const isLast = turn === sky.turns.at(-1)
+  // Refused until they confirm their address, which they may have done since.
+  const isConfirmed = !!turn.unconfirmed && access?.mustConfirm === false
+  const waits = !!turn.unconfirmed && !isConfirmed && isLast
+  const isUsedUp = !!access?.plan && access.sky?.left === 0 && isLast
   return (
     <div className="grid gap-2">
       <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3 py-2">
@@ -134,9 +140,11 @@ function TurnView({ turn, step, sky }: { turn: Turn; step: Message | null; sky: 
             {t(step)}
           </span>
         ) : (
-          error && !isUsedUp && <span className="text-destructive">{tr(error)}</span>
+          error && !isUsedUp && !waits && !isConfirmed && <span className="text-destructive">{tr(error)}</span>
         )}
       </div>
+      {!step && waits && <ConfirmFirst text={tr(error)} />}
+      {!step && isConfirmed && isLast && <p className="text-xs text-muted-foreground">{t("Your email address is confirmed. Ask Sky again.")}</p>}
       {!step && isUsedUp && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted px-3 py-2">
           <span className="min-w-0 flex-1 basis-48">{error ? tr(error) : t(access.plan === "free" ? "That was your free try with Sky." : "That was this month's last question for Sky.")}</span>
@@ -145,6 +153,33 @@ function TurnView({ turn, step, sky }: { turn: Turn; step: Message | null; sky: 
           </Button>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Sky waits for them to confirm their email address. The email went out when they signed up; this sends it again. */
+function ConfirmFirst({ text }: { text: string }) {
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle")
+  const send = async () => {
+    setState("sending")
+    try {
+      await sendConfirmation()
+      setState("sent")
+    } catch (e) {
+      setState("idle")
+      toast.error(errorText(e))
+    }
+    // Nothing is sent to someone who has confirmed meanwhile.
+    void refreshAccess()
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted px-3 py-2">
+      <span className="min-w-0 flex-1 basis-48">{text}</span>
+      <Button size="sm" className="pointer-coarse:h-10" disabled={state !== "idle"} onClick={() => void send()}>
+        {state === "sending" && <Loader2Icon className="animate-spin motion-reduce:animate-none" />}
+        {state === "sent" && <CheckIcon />}
+        {t(state === "sent" ? "Email Sent" : "Send Email Again")}
+      </Button>
     </div>
   )
 }

@@ -504,6 +504,8 @@ export type Access = {
   saves: boolean
   /** Questions for Sky. Null: no limit. */
   sky: { max: number; left: number; per: "once" | "day" | "month" } | null
+  /** Sky waits until they confirm their email address. Never for someone who pays. */
+  mustConfirm: boolean
 }
 export type Me = { user: User; settings: Settings; access: Access; /** Who they are in the metrics, if there are any. */ code: string | null }
 export type ItinerarySummary = {
@@ -538,7 +540,7 @@ export type Config = { google: boolean; apple: boolean; passwordReset: boolean; 
 /** A page at Polar to go to. */
 export type PageLink = { url: string }
 
-export type ErrorCode = "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "too_large" | "limit_reached" | "plan_required" | "unavailable" | "internal"
+export type ErrorCode = "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "too_large" | "limit_reached" | "plan_required" | "unconfirmed" | "unavailable" | "internal"
 export type ApiError = { error: { code: ErrorCode; message: string } }
 
 export const FIRST_CATEGORIES: Category[] = [

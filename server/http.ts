@@ -11,7 +11,7 @@ export type Deps = { db: Db; auth: Auth }
 /** `user` is set on every route behind `requireUser`. */
 export type Env = { Variables: Deps & { user: User } }
 
-const STATUS = { bad_request: 400, unauthorized: 401, plan_required: 402, forbidden: 403, not_found: 404, conflict: 409, too_large: 413, limit_reached: 422, unavailable: 503, internal: 500 } as const
+const STATUS = { bad_request: 400, unauthorized: 401, plan_required: 402, forbidden: 403, unconfirmed: 403, not_found: 404, conflict: 409, too_large: 413, limit_reached: 422, unavailable: 503, internal: 500 } as const
 
 /** Throw this from any route; `message` is shown to people. */
 export class ApiFailure extends HTTPException {

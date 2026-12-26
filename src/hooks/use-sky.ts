@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
-import { errorText } from "@/lib/api"
+import { ApiRequestError, errorText } from "@/lib/api"
 import type { SentFile } from "@/lib/chat-files"
 import { categoryName, dayName, msg, t, type Message } from "@/lib/i18n"
 import { getTrip, refreshAccess } from "@/lib/library"
@@ -301,7 +301,7 @@ export function useSky(itineraryId: string, tripName: string, places: Place[], d
       setStep(null)
     } catch (e) {
       if (signal.aborted) return
-      update(() => ({ error: errorText(e) }))
+      update(() => ({ error: errorText(e), ...(e instanceof ApiRequestError && e.code === "unconfirmed" && { unconfirmed: true }) }))
       setStep(null)
       // What came through before it broke off still goes in.
       await changes.rescue()

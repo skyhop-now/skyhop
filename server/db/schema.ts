@@ -38,6 +38,8 @@ export const user = pgTable("user", {
   /** Better Auth lowercases it before every read and write. */
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
+  /** Sky waits until their address is confirmed. Not for accounts from before that was asked, which a migration set to false. */
+  mustConfirm: boolean("must_confirm").notNull().default(true),
   /** A Google photo's address, or /api/me/avatar once they upload their own. */
   image: text("image"),
   /** What they give others to be invited by, as an email address may be hidden (Apple). Random, and says nothing about them. */

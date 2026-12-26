@@ -88,8 +88,9 @@ const settings = (isPrivate: boolean, allowed: boolean): Partial<PostHogConfig> 
 /** `isPrivate` is for pages that show what's someone's own. */
 export async function startMetrics(isPrivate: boolean) {
   isPrivatePage = isPrivate
-  // A link from a password email opens the account, so that page stays out of it.
-  const metrics = new URLSearchParams(location.search).has("reset") ? null : await getConfig().then((c: Config) => c.metrics, () => null)
+  // A link from a password email opens the account, so that page stays out of it. One that confirms an address has it inside.
+  const from = new URLSearchParams(location.search)
+  const metrics = from.has("reset") || from.has("confirm") ? null : await getConfig().then((c: Config) => c.metrics, () => null)
   if (!metrics) return void (waiting = null)
   const choice = readChoice() ?? (browserSaysNo() ? "no" : metrics.askFirst ? null : "yes")
   change({ on: true, asking: !choice, allowed: choice === "yes" })

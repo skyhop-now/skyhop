@@ -65,7 +65,7 @@ describe("before the plans start", () => {
     vi.stubEnv("SKYHOP_PLANS", value)
     await newItinerary(who, fullTrip())
     expect(await ask(who)).toBe(200)
-    expect((await getMe(who)).access).toEqual({ plan: null, endsAt: null, renewsAt: null, paid: false, saves: true, sky: { max: 30, left: 29, per: "day" } })
+    expect((await getMe(who)).access).toEqual({ plan: null, endsAt: null, renewsAt: null, paid: false, saves: true, sky: { max: 30, left: 29, per: "day" }, mustConfirm: false })
   })
 
   test("a typing mistake turns them on, not off", async () => {
@@ -150,7 +150,7 @@ describe("getting a plan", () => {
   test("ends at its time, at once", async () => {
     const endsAt = new Date(Date.now() + 60_000)
     await give(who, "premium", endsAt)
-    expect((await getMe(who)).access).toEqual({ plan: "premium", endsAt: endsAt.toISOString(), renewsAt: null, paid: false, saves: true, sky: null })
+    expect((await getMe(who)).access).toEqual({ plan: "premium", endsAt: endsAt.toISOString(), renewsAt: null, paid: false, saves: true, sky: null, mustConfirm: false })
     await give(who, "premium", new Date(Date.now() - 1000))
     expect((await getMe(who)).access).toMatchObject({ plan: "free", endsAt: null, saves: false })
     await needsPlan(who.post("/itineraries", { id: uid(), name: "New" }))

@@ -19,7 +19,7 @@ class FakeStorage {
   }
 }
 
-const ACCESS: Access = { plan: null, endsAt: null, renewsAt: null, paid: false, saves: true, sky: { max: 30, left: 30, per: "day" } }
+const ACCESS: Access = { plan: null, endsAt: null, renewsAt: null, paid: false, saves: true, sky: { max: 30, left: 30, per: "day" }, mustConfirm: false }
 
 type Change = { method: string; path: string; body?: unknown }
 type Sent = Change[]
@@ -549,7 +549,7 @@ describe("with an account", () => {
   }
   const lines = (sent: Sent) => sent.map((c) => `${c.method} ${c.path}`)
 
-  const FREE: Access = { plan: "free", endsAt: null, renewsAt: null, paid: false, saves: false, sky: { max: 1, left: 1, per: "once" } }
+  const FREE: Access = { plan: "free", endsAt: null, renewsAt: null, paid: false, saves: false, sky: { max: 1, left: 1, per: "once" }, mustConfirm: false }
 
   test("on Free, trips stay in this tab, and everything is saved after an upgrade", async () => {
     const saved = [blank("a", { name: "Saved before" })]
