@@ -32,7 +32,7 @@ import { category, day, dayStop, itinerary, joinCode, member, place, presence, t
 import { afterwards, ApiFailure, body, notFound, type Env } from "../http.js"
 import { signal, tell, ticketFor, watched } from "../live.js"
 import { peopleIn, theirs } from "../members.js"
-import { changeable, hearsAtOnce, needChangeable, needRoomForTrip } from "../plans.js"
+import { bumpIfEditabilityMoved, changeable, hearsAtOnce, keptTripIds, needChangeable, needRoomForTrip } from "../plans.js"
 import { lockUser } from "../session.js"
 import { checkRoom, checkTrip, insertLegs, insertStops, insertTrip, loadDays, loadTrip, placeRow, toCategory, toPlace } from "./trip-data.js"
 
@@ -219,7 +219,7 @@ export const itineraries = new Hono<Env>()
 
 itineraries.get("/", async (c) => {
   const userId = c.var.user.id
-  const list = await reading(c, async (tx) => ({ currentId: await currentIdOf(tx, userId), itineraries: await summaries(tx, userId) }))
+  const list = await reading(c, async (tx) => ({ currentId: await currentIdOf(tx, userId), itineraries: await summaries(tx, userId), keptTripIds: await keptTripIds(tx, userId) }))
   return c.json(list satisfies ItineraryList)
 })
 
@@ -298,7 +298,10 @@ itineraries.delete("/:id", async (c) => {
   let others = false
   let invited: string[] = []
   const currentId = await c.var.db.transaction(async (tx) => {
-    await lockUser(tx, userId)
+    const [opening] = await tx.select({ hostId: itinerary.userId }).from(itinerary).where(and(eq(itinerary.id, id), theirs(tx, userId)))
+    // Host first, then the trip, matching changing() and syncPlan.
+    await lockUser(tx, opening?.hostId ?? userId)
+    if (opening && opening.hostId !== userId) await lockUser(tx, userId)
     const mine = await tx
       .select({ id: itinerary.id, hostId: itinerary.userId })
       .from(itinerary)
@@ -310,10 +313,12 @@ itineraries.delete("/:id", async (c) => {
     const neighbour = mine[at + 1] ?? mine[at - 1]
     // With none left, deleting the row leaves nothing open.
     if (neighbour && (await currentIdOf(tx, userId)) === id) await setCurrent(tx, userId, neighbour.id)
+    const hostId = mine[at].hostId
+    const was = await changeable(tx, hostId)
     // Asked now: who has it open goes with the trip.
     others = await watched(tx, id, userId)
     // A guest only leaves it. It goes for everyone when its host deletes it.
-    if (mine[at].hostId !== userId) {
+    if (hostId !== userId) {
       // The host may be alone in it now, and then it isn't a group any more.
       await touch(tx, id)
       await tx.delete(member).where(asGuest(id, userId))
@@ -321,6 +326,7 @@ itineraries.delete("/:id", async (c) => {
       invited = (await tx.select({ userId: member.userId }).from(member).where(and(eq(member.itineraryId, id), isNull(member.joinedAt)))).map((m) => m.userId)
       await tx.delete(itinerary).where(and(eq(itinerary.id, id), eq(itinerary.userId, userId)))
     }
+    await bumpIfEditabilityMoved(tx, hostId, was)
     return currentIdOf(tx, userId)
   })
   // The others see at once that it's gone, or that someone left.
@@ -337,9 +343,11 @@ itineraries.delete("/:id/people", async (c) => {
   let others = false
   let invited: string[] = []
   await c.var.db.transaction(async (tx) => {
+    await lockUser(tx, hostId)
     // Joining locks it too, so nobody gets in meanwhile.
     const [row] = await tx.select({ id: itinerary.id }).from(itinerary).where(and(eq(itinerary.id, id), eq(itinerary.userId, hostId))).for("update")
     if (!row) throw notFound("itinerary")
+    const was = await changeable(tx, hostId)
     // Asked now, as who has it open is forgotten below.
     others = await watched(tx, id, hostId)
     // For the host's other windows.
@@ -348,6 +356,7 @@ itineraries.delete("/:id/people", async (c) => {
     invited = (await tx.delete(member).where(eq(member.itineraryId, id)).returning()).flatMap((m) => (m.joinedAt ? [] : [m.userId]))
     await tx.delete(presence).where(eq(presence.itineraryId, id))
     await tx.update(userSettings).set({ currentItineraryId: null }).where(and(eq(userSettings.currentItineraryId, id), ne(userSettings.userId, hostId)))
+    await bumpIfEditabilityMoved(tx, hostId, was)
   })
   // Their screens show at once that it's closed to them.
   if (others) afterwards(signal(c.var.db, id, hostId, { sure: true }))
@@ -358,9 +367,14 @@ itineraries.delete("/:id/people", async (c) => {
 
 /** Asked every few seconds by everyone who has a shared one open, so it reads as little as possible. */
 itineraries.get("/:id/version", async (c) => {
-  const [row] = await c.var.db.select({ updatedAt: itinerary.updatedAt }).from(itinerary).where(and(eq(itinerary.id, param(c, "id")), theirs(c.var.db, c.var.user.id)))
-  if (!row) throw notFound("itinerary")
-  return c.json({ updatedAt: row.updatedAt.toISOString() } satisfies ItineraryVersion)
+  const id = param(c, "id")
+  const answer = await reading(c, async (tx) => {
+    const [row] = await tx.select({ updatedAt: itinerary.updatedAt, hostId: itinerary.userId }).from(itinerary).where(and(eq(itinerary.id, id), theirs(tx, c.var.user.id)))
+    if (!row) throw notFound("itinerary")
+    const kept = await changeable(tx, row.hostId)
+    return { updatedAt: row.updatedAt.toISOString(), ...(kept?.has(id) === false && { readOnly: true as const }) }
+  })
+  return c.json(answer satisfies ItineraryVersion)
 })
 
 /** How to hear at once that it changed, on Premium or in a Premium host's trip. Everyone else gets null, and goes on asking for the version. */

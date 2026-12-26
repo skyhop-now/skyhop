@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto"
 import { and, eq } from "drizzle-orm"
 import { Hono, type Context } from "hono"
-import { AVATAR_TYPES, LIMITS, UpdateMe, UpdateSettings, type Me, type Settings, type User } from "../../shared/api.js"
+import { AVATAR_TYPES, KeptTrips, LIMITS, UpdateMe, UpdateSettings, type Me, type Settings, type User } from "../../shared/api.js"
 import type { Db } from "../db/client.js"
 import { avatar, itinerary, user, userSettings } from "../db/schema.js"
 import { ApiFailure, body, notFound, type Env } from "../http.js"
 import { theirs } from "../members.js"
 import { sendAgain } from "../confirm.js"
 import { codeOf } from "../metrics.js"
-import { accessOf } from "../plans.js"
+import { accessOf, bumpIfEditabilityMoved, changeable, keptTripIds, saveKeptTrips } from "../plans.js"
 import { lockUser } from "../session.js"
 
 const MAX_PIXELS = 1024
@@ -38,6 +38,20 @@ me.post("/confirmation", async (c) => {
   const { db, auth, user: who } = c.var
   await sendAgain(db, auth, who, c.req.raw)
   return c.body(null, 204)
+})
+
+/** Which of their itineraries stay editable when Free keeps fewer than they have. */
+me.put("/kept-trips", async (c) => {
+  const { db, user: who } = c.var
+  const { ids } = await body(c, KeptTrips)
+  const kept = await db.transaction(async (tx) => {
+    await lockUser(tx, who.id)
+    const was = await changeable(tx, who.id)
+    await saveKeptTrips(tx, who.id, ids)
+    await bumpIfEditabilityMoved(tx, who.id, was)
+    return keptTripIds(tx, who.id)
+  })
+  return c.json({ ids: kept })
 })
 
 me.patch("/settings", async (c) => {

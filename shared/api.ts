@@ -463,6 +463,8 @@ export const UpdateSettings = z
     language: Language,
   })
   .partial()
+/** Which of their own itineraries stay editable when the plan keeps fewer. Empty: shared ones first, then the oldest. */
+export const KeptTrips = z.object({ ids: z.array(Id).max(LIMITS.itineraries) })
 
 // ---- Types and answers ----
 
@@ -517,6 +519,8 @@ export type Access = {
   sky: { max: number; left: number; per: "once" | "day" | "month" } | null
   /** Sky waits until they confirm their email address. Never for someone who pays. */
   mustConfirm: boolean
+  /** Until then, trips they already have stay editable after a paid plan ended. Null: no grace. */
+  graceUntil: string | null
 }
 export type Me = { user: User; settings: Settings; access: Access; /** Who they are in the metrics, if there are any. */ code: string | null }
 export type ItinerarySummary = {
@@ -531,14 +535,19 @@ export type ItinerarySummary = {
   /** Its host's plan doesn't keep it, so it can be read and deleted, but not changed. */
   readOnly?: true
 }
-export type ItineraryList = { currentId: string | null; itineraries: ItinerarySummary[] }
+export type ItineraryList = {
+  currentId: string | null
+  itineraries: ItinerarySummary[]
+  /** The host's choice of which of their own stay editable. Empty: the default. */
+  keptTripIds: string[]
+}
 export type FullItinerary = Trip & { id: string; name: string | null; createdAt: string; updatedAt: string }
 /** What others see of someone. */
 export type Person = Pick<User, "name" | "image">
 /** Someone in an itinerary. Active: has it open right now. */
 export type Member = Person & { isActive: boolean; /** Hasn't accepted yet. Only the host is told. */ isInvited?: true }
-/** Moves whenever something in the itinerary changes. */
-export type ItineraryVersion = { updatedAt: string }
+/** Moves whenever something in the itinerary changes. `readOnly` is also sent so a grace ending is noticed without a write. */
+export type ItineraryVersion = { updatedAt: string; readOnly?: true }
 /** Where a browser hears at once that an itinerary changed, until the name changes. Null: ask for the version, as before. */
 export type Live = { url: string; key: string; topic: string; until: string }
 export type LiveTicket = { live: Live | null }

@@ -133,7 +133,7 @@ function AreasSkeleton({ busy }: { busy: boolean }) {
 }
 
 /** Suggested areas to stay in and why; the map highlights the chosen one. */
-export function StayView({ places, stay, onSave }: { places: Place[]; stay: StayState; onSave: (stay: Stay) => void }) {
+export function StayView({ places, stay, onSave, readOnly = false }: { places: Place[]; stay: StayState; onSave: (stay: Stay) => void; readOnly?: boolean }) {
   const cities = citiesOf(stay.regions)
   const { collapsed, toggle } = useCollapsed(OPEN_KEY, cities)
   const count = destinationsOf(places).length
@@ -207,7 +207,7 @@ export function StayView({ places, stay, onSave }: { places: Place[]; stay: Stay
                       <span className="block truncate text-xs font-normal text-muted-foreground">{t(r.headline)}</span>
                     </span>
                   </SidebarMenuButton>
-                  {isSelected && stay.region && <AreaStays key={r.id} stay={stay} region={stay.region} places={places} onSave={onSave} />}
+                  {isSelected && stay.region && <AreaStays key={r.id} stay={stay} region={stay.region} places={places} onSave={onSave} readOnly={readOnly} />}
                 </SidebarMenuItem>
               )
             })}
@@ -222,7 +222,7 @@ export function StayView({ places, stay, onSave }: { places: Place[]; stay: Stay
 const FEW = 5
 
 /** Why the chosen area is a good base, and the places to stay in it. Numbers match the pins on the map. */
-function AreaStays({ stay, region, places, onSave }: { stay: StayState; region: Region; places: Place[]; onSave: (stay: Stay) => void }) {
+function AreaStays({ stay, region, places, onSave, readOnly = false }: { stay: StayState; region: Region; places: Place[]; onSave: (stay: Stay) => void; readOnly?: boolean }) {
   const [all, setAll] = useState(false)
   const { hotels, filters, stayId } = stay
   const { stays } = region
@@ -275,7 +275,7 @@ function AreaStays({ stay, region, places, onSave }: { stay: StayState; region: 
                   </span>
                 </span>
               </SidebarMenuButton>
-              <AddStay stay={s} saved={isSaved(s, places)} onSave={onSave} />
+              {!readOnly && <AddStay stay={s} saved={isSaved(s, places)} onSave={onSave} />}
             </SidebarMenuItem>
           ))}
         </SidebarMenu>

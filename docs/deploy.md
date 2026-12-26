@@ -186,7 +186,7 @@ still work with the new tables: add first, and remove in a later deployment.
 
 What each plan allows is in `server/plans.ts`. **Leave this off until people can pay**: from the moment it's on, everyone without a plan is on Free,
 which keeps one trip, can't invite anyone, and gets OpenStreetMap instead of Google Maps.
-Trips they saved before stay: they can open and delete all of them, but only change the oldest.
+Trips they saved before stay: they can open, export and delete all of them, but only change one. Shared trips stay editable first, then the oldest, unless the host chooses. After a paid plan ends, every trip they already have stays editable for 14 days.
 
 Two things outside the code decide what Free costs and how well it works:
 

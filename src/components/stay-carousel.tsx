@@ -24,6 +24,7 @@ export function StayCarousel({
   places,
   category,
   onSave,
+  readOnly = false,
 }: {
   region: Region
   stay: StayState
@@ -31,6 +32,7 @@ export function StayCarousel({
   /** The category that saved stays go in. */
   category?: Category
   onSave: (stay: Stay) => void
+  readOnly?: boolean
 }) {
   const { selectStay, selectRegion } = stay
   const regions = stay.regions ?? []
@@ -70,6 +72,7 @@ export function StayCarousel({
           saved={isSaved(s, places)}
           onSelect={() => selectStay(s.id)}
           onSave={() => onSave(s)}
+          readOnly={readOnly}
         />
       ))}
     </MapCarousel>
@@ -125,6 +128,7 @@ function StayCard({
   saved,
   onSelect,
   onSave,
+  readOnly = false,
 }: {
   stay: Stay
   index: number
@@ -135,6 +139,7 @@ function StayCard({
   saved: boolean
   onSelect: () => void
   onSave: () => void
+  readOnly?: boolean
 }) {
   // There can be a couple of dozen cards, so each looks up its photo only once it's nearly on screen.
   const ref = useRef<HTMLDivElement>(null)
@@ -185,10 +190,12 @@ function StayCard({
               {t(deal ? "View Deal" : "Prices")}
               <ExternalLinkIcon />
             </a>
+            {!readOnly && (
             <button type="button" disabled={saved} onClick={onSave} aria-label={t(saved ? "{name} is saved" : "Save {name}", { name: stay.name })} className={CHIP_BUTTON}>
               {saved ? <CheckIcon /> : <PlusIcon />}
               {t(saved ? "Saved" : "Save")}
             </button>
+            )}
           </div>
         }
       />

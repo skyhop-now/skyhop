@@ -157,6 +157,11 @@ export const subscription = pgTable(
     renewsAt: at("renews_at"),
     /** The subscription at Polar. Null for a plan we gave someone, which Polar has no say over. */
     polarId: text("polar_id"),
+    /**
+     * When the paid plan ended. Null while they have one, or never had one. Set once by plan sync, and kept so a
+     * 14-day grace can be counted from it. Cleared when they pay again.
+     */
+    endedAt: at("ended_at"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -198,7 +203,31 @@ export const itinerary = pgTable(
     /** Also moved forward by changes to anything inside it. */
     updatedAt: updatedAt(),
   },
-  (t) => [index("itinerary_user_idx").on(t.userId, t.createdAt)],
+  (t) => [
+    index("itinerary_user_idx").on(t.userId, t.createdAt),
+    // So a host's choice of which trips stay editable can only point at their own.
+    uniqueIndex("itinerary_host_id_key").on(t.userId, t.id),
+  ],
+).enableRLS()
+
+/**
+ * Which of their own itineraries stay editable when their plan keeps fewer than they have. Empty: shared ones first,
+ * then the oldest. A row can only name a trip they host.
+ */
+export const keptTrip = pgTable(
+  "kept_trip",
+  {
+    userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    itineraryId: text("itinerary_id").notNull(),
+    /** 0 is kept first. */
+    position: integer("position").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.itineraryId] }),
+    uniqueIndex("kept_trip_position_key").on(t.userId, t.position),
+    foreignKey({ name: "kept_trip_host_fk", columns: [t.userId, t.itineraryId], foreignColumns: [itinerary.userId, itinerary.id] }).onDelete("cascade"),
+    check("kept_trip_position_check", sql`${t.position} >= 0`),
+  ],
 ).enableRLS()
 
 /**

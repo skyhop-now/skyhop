@@ -8,7 +8,7 @@ import { category, itinerary, joinCode, member, user } from "../db/schema.js"
 import { afterwards, ApiFailure, body, ipOf, notFound, type Env } from "../http.js"
 import { inboxFor, signal, tell } from "../live.js"
 import { theirs, toPerson } from "../members.js"
-import { hearsAtOnce, needHosting, needPlaceWith, networkCounter } from "../plans.js"
+import { bumpIfEditabilityMoved, changeable, hearsAtOnce, needHosting, needPlaceWith, networkCounter } from "../plans.js"
 import { lockUser } from "../session.js"
 import { touch } from "./itineraries.js"
 import { countOne, dailyLimit, DAY_MS, today, uncountOne } from "../usage.js"
@@ -128,7 +128,9 @@ invitations.post("/", async (c) => {
     const [there] = await tx.select({ id: member.userId }).from(member).where(and(eq(member.itineraryId, itineraryId), eq(member.userId, guest.id)))
     if (there) return null
     await needPlace(tx, itineraryId, host.id)
+    const was = await changeable(tx, host.id)
     await tx.insert(member).values({ itineraryId, userId: guest.id })
+    await bumpIfEditabilityMoved(tx, host.id, was)
     return guest.id
   })
   // It shows on their screen at once.
@@ -142,7 +144,11 @@ invitations.post("/:id/accept", async (c) => {
   if (!id.success) throw notFound("invitation")
   const userId = c.var.user.id
   const joined = await c.var.db.transaction(async (tx) => {
-    await lockUser(tx, userId)
+    const [opening] = await tx.select({ hostId: itinerary.userId }).from(itinerary).where(eq(itinerary.id, id.data))
+    if (!opening) throw notFound("invitation")
+    // Host first, then the guest, matching changing() and syncPlan.
+    await lockUser(tx, opening.hostId)
+    if (userId !== opening.hostId) await lockUser(tx, userId)
     const [invited] = await tx.select({ id: member.userId }).from(member).where(and(eq(member.itineraryId, id.data), eq(member.userId, userId)))
     if (!invited) throw notFound("invitation")
     return join(tx, id.data, userId)
@@ -157,11 +163,17 @@ invitations.delete("/:id", async (c) => {
   if (id.success) {
     const declined = await c.var.db.transaction(async (tx) => {
       const waiting = and(eq(member.itineraryId, id.data), eq(member.userId, c.var.user.id), isNull(member.joinedAt))
+      const [opening] = await tx.select({ hostId: itinerary.userId }).from(itinerary).where(eq(itinerary.id, id.data))
+      if (!opening) return false
+      await lockUser(tx, opening.hostId)
+      if (c.var.user.id !== opening.hostId) await lockUser(tx, c.var.user.id)
       const [found] = await tx.select({ id: member.itineraryId }).from(member).where(waiting)
       if (!found) return false
+      const was = await changeable(tx, opening.hostId)
       // So the host's app sees that it may not be a group any more.
       await touch(tx, id.data)
       await tx.delete(member).where(waiting)
+      await bumpIfEditabilityMoved(tx, opening.hostId, was)
       return true
     })
     if (declined) afterwards(signal(c.var.db, id.data, c.var.user.id))
@@ -190,10 +202,14 @@ invitations.post("/code", async (c) => {
     if (!trip) throw notFound("itinerary")
     const [now] = await tx.select().from(joinCode).where(and(eq(joinCode.itineraryId, itineraryId), isValid()))
     if (now) return now
+    const was = await changeable(tx, userId)
     await tx.delete(joinCode).where(eq(joinCode.itineraryId, itineraryId))
     for (let tries = 0; tries < 5; tries++) {
       const [row] = await tx.insert(joinCode).values({ itineraryId, code: newCode(), endsAt: new Date(Date.now() + CODE_LASTS_MS) }).onConflictDoNothing().returning()
-      if (row) return row
+      if (row) {
+        await bumpIfEditabilityMoved(tx, userId, was)
+        return row
+      }
     }
     throw new ApiFailure("internal", "Couldn't make a code. Try again.")
   })
@@ -226,7 +242,10 @@ invitations.post("/code/join", async (c) => {
   const { code } = await body(c, UseCode)
   const id = await tripWith(c, code)
   const joined = await c.var.db.transaction(async (tx) => {
-    await lockUser(tx, c.var.user.id)
+    const [opening] = await tx.select({ hostId: itinerary.userId }).from(itinerary).where(eq(itinerary.id, id))
+    if (!opening) throw notFound("code")
+    await lockUser(tx, opening.hostId)
+    if (c.var.user.id !== opening.hostId) await lockUser(tx, c.var.user.id)
     return join(tx, id, c.var.user.id)
   })
   if (joined) afterwards(signal(c.var.db, id, c.var.user.id))

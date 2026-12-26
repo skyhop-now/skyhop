@@ -28,9 +28,12 @@ import type { Stay } from "@/lib/stay"
 import type { Building } from "@/lib/sky-trip"
 import type { TravelStore } from "@/lib/store"
 import type { Category, Day } from "@/lib/types"
-import { t } from "@/lib/i18n"
-import { isGuest, isReadOnly } from "@/lib/library"
+import { LIMITS } from "@shared/api"
+import { locale, t } from "@/lib/i18n"
+import { chooseKeptTrips, isGuest, isReadOnly, nameOr, useAccess } from "@/lib/library"
 import { seePlans } from "@/lib/plans"
+import { toast } from "sonner"
+import { errorText } from "@/lib/api"
 
 export type View = "places" | "days" | "stay"
 
@@ -195,9 +198,10 @@ export function AppSidebar({
             onEditCategory={onEditCategory}
             onDeleteCategory={onDeleteCategory}
             building={building}
+            readOnly={isReadOnly(itineraries.library)}
           />
         ) : view === "stay" ? (
-          <StayView places={places} stay={stayOnMap} onSave={onSaveStay} />
+          <StayView places={places} stay={stayOnMap} onSave={onSaveStay} readOnly={isReadOnly(itineraries.library)} />
         ) : (
           <DaysView
             store={store}
@@ -210,15 +214,17 @@ export function AppSidebar({
             onEditDay={onEditDay}
             onDeleteDay={onDeleteDay}
             buildingDayId={building?.dayId}
+            readOnly={isReadOnly(itineraries.library)}
           />
         )}
       </SidebarContent>
 
       <SidebarFooter className="p-3">
+        <PlanNotice library={itineraries.library} />
         {isReadOnly(itineraries.library) && (
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl bg-muted px-3 py-2 text-xs">
             <p className="min-w-0 flex-1 basis-32 text-muted-foreground">
-              {isGuest(itineraries.library) ? t("This itinerary can't be changed until its host gets Plus or Premium.") : t("Free keeps one itinerary, your oldest. Get Plus or Premium to change this one.")}
+              {isGuest(itineraries.library) ? t("This itinerary can't be changed until its host's plan keeps it. You can still read and export it.") : itineraries.library.items.filter((i) => i.role !== "guest").length > 1 ? t("This itinerary is read-only. You can still export it.") : t("Free keeps one itinerary. Choose which one stays editable, or get Plus or Premium to change this one.")}
             </p>
             {!isGuest(itineraries.library) && (
               <Button size="sm" className="pointer-coarse:h-10" onClick={seePlans}>
@@ -227,7 +233,7 @@ export function AppSidebar({
             )}
           </div>
         )}
-        {view === "places" ? (
+        {isReadOnly(itineraries.library) ? null : view === "places" ? (
           <Button variant="outline" className="w-full" onClick={() => onNewCategory()}>
             <PlusIcon />
             {t("New Category")}
@@ -244,5 +250,51 @@ export function AppSidebar({
       </SidebarFooter>
       <SidebarResizer />
     </Sidebar>
+  )
+}
+
+/** Warns the host before trips turn read-only, and lets them pick which one stays editable. */
+function PlanNotice({ library }: { library: Itineraries["library"] }) {
+  const access = useAccess()
+  if (!access?.plan) return null
+  const own = library.items.filter((i) => i.role !== "guest")
+  if (own.length <= 1) return null
+  const day = (at: string) => new Date(at).toLocaleDateString(locale(), { dateStyle: "long" })
+  const pick = async (id: string) => {
+    try {
+      await chooseKeptTrips(id ? [id] : [])
+    } catch (e) {
+      toast.error(t("Couldn't save which itinerary stays editable"), { description: errorText(e) })
+    }
+  }
+  const chosen = library.keptTripIds?.[0] ?? ""
+  const warning =
+    access.graceUntil
+      ? t("Your plan ended. Until {date}, every itinerary stays editable. After that, Free keeps one.", { date: day(access.graceUntil) })
+      : access.endsAt
+        ? t("Your plan ends on {date}. After 14 days, Free keeps one itinerary. Choose which one stays editable.", { date: day(access.endsAt) })
+        : access.trips < LIMITS.itineraries && own.some((i) => i.readOnly)
+          ? t("Free keeps one itinerary. Choose which one stays editable.")
+          : null
+  if (!warning) return null
+  return (
+    <div className="grid gap-2 rounded-xl bg-muted px-3 py-2 text-xs">
+      <p className="text-muted-foreground">{warning}</p>
+      <label className="grid gap-1">
+        <span className="font-medium">{t("Keep Editable")}</span>
+        <select
+          className="h-8 rounded-lg border border-input bg-background px-2 text-sm pointer-coarse:h-10"
+          value={chosen}
+          onChange={(e) => void pick(e.target.value)}
+        >
+          <option value="">{t("Shared First, Then Oldest")}</option>
+          {own.map((item) => (
+            <option key={item.id} value={item.id}>
+              {nameOr(item.name)}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
   )
 }

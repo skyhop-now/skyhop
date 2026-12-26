@@ -3,9 +3,9 @@
  * TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres npx vitest run tests/postgres.test.ts
  */
 import { sql } from "drizzle-orm"
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import type { Tx } from "../server/db/client.js"
-import { user } from "../server/db/schema.js"
+import { keptTrip, subscription, user } from "../server/db/schema.js"
 import type { FullItinerary } from "../shared/api.js"
 import { PASSWORD, aDay, aLeg, aPlace, browser, contents, dayOf, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, read, refused, signUp, uid, type TestApp } from "./helpers.js"
 
@@ -107,7 +107,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("on real Postgres", () => {
     for (const { id } of (await list(who)).itineraries) if (!made.some((m) => m.id === id)) await ok(who.del(`/itineraries/${id}`))
     const answers = await Promise.all(made.map(({ id }) => who.del(`/itineraries/${id}`)))
     expect(answers.map((r) => r.status)).toEqual([200, 200])
-    expect(await list(who)).toEqual({ currentId: null, itineraries: [] })
+    expect(await list(who)).toEqual({ currentId: null, itineraries: [], keptTripIds: [] })
   })
 
   // Supabase's Data API lets anyone in as one of these two roles, and gives them every right on new tables.
@@ -158,5 +158,47 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("on real Postgres", () => {
       expect(await count(sql`select count(*) n from ${sql.identifier(table)} where itinerary_id = ${mine.id}`), table).toBe(0)
     }
     expect(contents(await read(other, theirs.id))).toEqual(fullTrip())
+  })
+
+  it("lets only one of two overlapping choices of kept trips win, and never two at the same place", async () => {
+    vi.stubEnv("SKYHOP_PLANS", "on")
+    const who = await signUp(t)
+    await t.db.insert(subscription).values({ userId: who.id, plan: "plus" })
+    const a = await newItinerary(who)
+    const b = await newItinerary(who)
+    await t.db.delete(subscription).where(sql`${subscription.userId} = ${who.id}`)
+    const answers = await Promise.all([who.put("/me/kept-trips", { ids: [a.id] }), who.put("/me/kept-trips", { ids: [b.id] })])
+    expect(answers.map((r) => r.status).sort()).toEqual([200, 200])
+    const kept = (await list(who)).keptTripIds
+    expect(kept).toHaveLength(1)
+    expect([a.id, b.id]).toContain(kept[0])
+    expect(await count(sql`select count(*) n from kept_trip where user_id = ${who.id}`)).toBe(1)
+    vi.unstubAllEnvs()
+  })
+
+  it("refuses a kept trip that isn't the host's, in the database", async () => {
+    const [who, other] = [await signUp(t), await signUp(t)]
+    const theirs = await newItinerary(other)
+    await expect(t.db.insert(keptTrip).values({ userId: who.id, itineraryId: theirs.id, position: 0 })).rejects.toThrow()
+  })
+
+  it("a change and a choice of kept trips at once leave one editable trip", async () => {
+    vi.stubEnv("SKYHOP_PLANS", "on")
+    const who = await signUp(t)
+    await t.db.insert(subscription).values({ userId: who.id, plan: "plus" })
+    const a = await newItinerary(who, fullTrip())
+    const b = await newItinerary(who, fullTrip())
+    await t.db.delete(subscription).where(sql`${subscription.userId} = ${who.id}`)
+    const answers = await Promise.all([
+      who.patch(`/itineraries/${a.id}`, { name: "A" }),
+      who.patch(`/itineraries/${b.id}`, { name: "B" }),
+      who.put("/me/kept-trips", { ids: [b.id] }),
+    ])
+    expect(answers.every((r) => [200, 402].includes(r.status))).toBe(true)
+    const items = (await list(who)).itineraries
+    expect(items.filter((i) => !i.readOnly)).toHaveLength(1)
+    const kept = items.find((i) => !i.readOnly)!
+    await ok(who.patch(`/itineraries/${kept.id}`, { name: "Still" }))
+    vi.unstubAllEnvs()
   })
 })

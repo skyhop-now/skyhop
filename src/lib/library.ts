@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import { FIRST_CATEGORIES, Language, LIMITS, StayFilters, UpdateSettings } from "../../shared/api"
 import type { Access, Display, FullItinerary, ItinerarySummary, Settings, Trip, Whom } from "@shared/api"
 import type { z } from "zod"
-import { acceptInvitation, ApiRequestError, CONFIRMED_KEY, createItinerary as sendItinerary, errorText, getItineraries, getItinerary, getMe, getVersion, joinWithCode, makeCode, removePeople, sendInvitation, updateMe, updateSettings, uploadAvatar } from "./api"
+import { acceptInvitation, ApiRequestError, CONFIRMED_KEY, createItinerary as sendItinerary, errorText, getItineraries, getItinerary, getMe, getVersion, joinWithCode, makeCode, removePeople, saveKeptTrips, sendInvitation, updateMe, updateSettings, uploadAvatar } from "./api"
 import { applyChange, cleanItineraryName, downloadItinerary, newItinerary, toTrip, type Itinerary } from "./itinerary"
 import { chooseMaps, mapsFor } from "./google"
 import { defaultName, getLang, msg, setLang, t, type Lang } from "./i18n"
@@ -18,7 +18,7 @@ import { moveHeld, openOutbox, USER_KEY, type Change, type Entry, type Outbox } 
 type Item = { id: string; name: string | null; placeCount: number; /** Only when others are in it or invited. */ role?: "host" | "guest"; /** Its host's plan doesn't keep it: the server refuses changes. */ readOnly?: true }
 
 /** Every itinerary in the account, in the order they were made, and which one is open here. */
-export type Library = { currentId: string; items: Item[] }
+export type Library = { currentId: string; items: Item[]; /** Host's choice of which of their own stay editable. */ keptTripIds?: string[] }
 
 type Data = {
   settings: Settings
@@ -191,7 +191,7 @@ async function load(settings: Settings, access: Access, keep?: string, listed?: 
   set({
     settings,
     access,
-    library: { currentId: id, items: withName(items, trip) },
+    library: { currentId: id, items: withName(items, trip), keptTripIds: list.keptTripIds ?? [] },
     trip: isSame ? { ...trip, display: data!.trip.display } : trip,
     session: (data?.session ?? 0) + Number(!isSame),
   })
@@ -312,9 +312,9 @@ export async function refreshAccess() {
   if (!me || !data || me.user.id !== box.userId) return
   // Another map, which a page can't swap for the one it has.
   if (JSON.stringify(mapsFor(me.access)) !== JSON.stringify(mapsFor(data.access))) return location.reload()
-  const moved = me.access.plan !== data.access.plan
+  const moved = me.access.plan !== data.access.plan || me.access.graceUntil !== data.access.graceUntil || me.access.endsAt !== data.access.endsAt
   set({ access: me.access })
-  // Which trips can be changed goes by the plan.
+  // Which trips can be changed goes by the plan, the grace, and the host's choice.
   if (moved) void refresh()
 }
 
@@ -339,7 +339,7 @@ export async function refresh() {
     // The tab and filters stay as they are here: they may be different on purpose.
     const items = list.itineraries.map(toItem)
     set({
-      library: { currentId: id, items: fresh ? withName(items, fresh) : items },
+      library: { currentId: id, items: fresh ? withName(items, fresh) : items, keptTripIds: list.keptTripIds ?? [] },
       ...(fresh && { trip: { ...fresh, display: data.trip.display } }),
     })
   } catch {
@@ -354,11 +354,13 @@ export async function catchUp(id: string) {
   // Their own changes go first: catching up would only have to put them back on top.
   if (!data || box.busy || refreshing || data.trip.id !== id) return true
   try {
-    const { updatedAt } = await getVersion(id)
-    if (data.trip.id === id && data.trip.updatedAt !== updatedAt) {
+    const { updatedAt, readOnly } = await getVersion(id)
+    const nowReadOnly = isReadOnly(data.library)
+    if (data.trip.id === id && (data.trip.updatedAt !== updatedAt || Boolean(readOnly) !== nowReadOnly)) {
       await refresh()
-      // Someone may have joined or left.
+      // Someone may have joined or left. The grace ending also changes what the plan allows.
       lookAgain()
+      if (Boolean(readOnly) !== nowReadOnly) void refreshAccess()
     }
   } catch (e) {
     if (!(e instanceof ApiRequestError) || (e.status !== 404 && e.status !== 401)) return false
@@ -399,8 +401,16 @@ let beforeRemoving = () => {}
 /** Runs right before a change that can take something away. */
 export const onRemoving = (run: () => void) => void (beforeRemoving = run)
 
+/** Stops a change the server would refuse, so nothing fails after it already showed. */
+export function refuseReadOnly() {
+  if (!data || !isReadOnly(data.library)) return false
+  toast.error(t("This itinerary is read-only"), { id: "not-saved", description: t(isGuest(data.library) ? "This itinerary can't be changed until its host's plan keeps it. You can still read and export it." : "Free keeps one itinerary. Choose which one stays editable, or get Plus or Premium to change this one.") })
+  return true
+}
+
 /** Shows a change to the open itinerary right away and queues it. `path` starts inside the itinerary. */
 export function change(method: Change["method"], path: string, body?: unknown) {
+  if (refuseReadOnly()) return
   const { trip } = data!
   const made: Change = { method, path: `/itineraries/${trip.id}${path}`, body }
   if (method === "DELETE" || method === "PUT") beforeRemoving()
@@ -432,7 +442,7 @@ export function chooseLang(language: Lang) {
 function show(trip: FullItinerary, items: Item[]) {
   const { trip: left, session } = data!
   const counted = items.map((i) => (i.id === left.id ? { ...i, placeCount: left.places.length } : i))
-  set({ trip, library: { currentId: trip.id, items: counted }, session: session + 1 })
+  set({ trip, library: { currentId: trip.id, items: counted, keptTripIds: data!.library.keptTripIds }, session: session + 1 })
 }
 
 /** False if something else was opened in the meantime. */
@@ -523,6 +533,7 @@ function openNew(name: string | null) {
 }
 
 export function renameItinerary(name: string) {
+  if (refuseReadOnly()) return
   const clean = cleanItineraryName(name)
   if (!clean) return
   const { library } = data!
@@ -552,10 +563,19 @@ export async function deleteItinerary() {
 
 /** Replaces everything in the open itinerary. */
 export function importTrip({ display: { sidebarWidth, ...display }, ...rest }: Itinerary) {
+  if (refuseReadOnly()) return
   change("PUT", "/trip", { ...rest, display } satisfies Trip)
   // Not bigger than the server takes; it's made to fit this window when it's used.
   if (sidebarWidth) saveSettings({ sidebarWidth: Math.round(Math.min(4000, Math.max(100, sidebarWidth))) })
   set({ session: data!.session + 1 })
+}
+
+/** Which of their own itineraries stay editable when Free keeps fewer. Empty: the default. */
+export async function chooseKeptTrips(ids: string[]) {
+  const { ids: kept } = await saveKeptTrips(ids)
+  if (!data) return
+  set({ library: { ...data.library, keptTripIds: kept } })
+  await refresh()
 }
 
 export function exportTrip(sidebarWidth: number) {
