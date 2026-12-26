@@ -143,10 +143,10 @@ export function toTrip(raw: unknown): Trip {
 
 // ---- Changing a trip ----
 
-/** A new itinerary, the same as the server makes. */
-export function newItinerary({ id, name, trip }: { id: string; name: string | null; trip?: Trip }): FullItinerary {
+/** A new itinerary, the same as the server makes. Maps follow the person making it: it's theirs. */
+export function newItinerary({ id, name, trip, maps = "google", ratings = true }: { id: string; name: string | null; trip?: Trip; maps?: FullItinerary["maps"]; ratings?: boolean }): FullItinerary {
   const now = new Date().toISOString()
-  return { categories: Contract.FIRST_CATEGORIES, places: [], days: [], display: Contract.FIRST_DISPLAY, ...trip, id, name, createdAt: now, updatedAt: now }
+  return { categories: Contract.FIRST_CATEGORIES, places: [], days: [], display: Contract.FIRST_DISPLAY, ...trip, id, name, createdAt: now, updatedAt: now, maps, ratings }
 }
 
 const without = (id: string) => (x: { id: string }) => x.id !== id

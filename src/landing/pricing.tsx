@@ -24,7 +24,7 @@ const PLANS = [
     included: [
       { title: msg("Plan on the map"), text: msg("Sort places into days and get the best route, on OpenStreetMap.") },
       { title: msg("Save one trip"), text: msg("Come back to it any time, on any device.") },
-      { title: msg("Join a friend's trip"), text: msg("Plan together in a trip hosted by someone on Plus or Premium.") },
+      { title: msg("Join a friend's trip"), text: msg("Plan together in a trip hosted by someone on Plus or Premium, with Google Maps there.") },
       { title: msg("One try with Sky, the AI"), text: msg("Ask once. Sky plans up to 3 days from what locals recommend.") },
     ],
   },

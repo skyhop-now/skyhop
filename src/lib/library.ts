@@ -5,8 +5,8 @@ import type { Access, Display, FullItinerary, ItinerarySummary, Settings, Trip, 
 import type { z } from "zod"
 import { acceptInvitation, ApiRequestError, CONFIRMED_KEY, createItinerary as sendItinerary, errorText, getItineraries, getItinerary, getMe, getVersion, joinWithCode, makeCode, removePeople, sendInvitation, updateMe, updateSettings, uploadAvatar } from "./api"
 import { applyChange, cleanItineraryName, downloadItinerary, newItinerary, toTrip, type Itinerary } from "./itinerary"
-import { chooseMaps, mapsFor } from "./google"
-import { defaultName, getLang, msg, setLang, t, type Lang } from "./i18n"
+import { chooseMaps, googleNeedsReload, mapsFor, noteGoogleLanguage, usesGoogle } from "./google"
+import { defaultName, getLang, msg, searchLanguage, setLang, t, type Lang } from "./i18n"
 import { lookAgain } from "./presence"
 import { PLAN_NAMES, seePlans } from "./plans"
 import { goPay, planAfterPolar } from "./purchase"
@@ -136,9 +136,33 @@ async function fetchTrip(id: string): Promise<FullItinerary> {
   )
   // Made here, and not sent yet.
   const made = changes.find((c) => c.path === "/itineraries" && (c.body as { id: string }).id === id)
-  const base = found ?? (made && newItinerary(made.body as Parameters<typeof newItinerary>[0]))
+  const own = data?.access
+  const base = found ?? (made && newItinerary({ ...(made.body as Parameters<typeof newItinerary>[0]), maps: own?.maps, ratings: own?.ratings }))
   if (!base) throw new Error(msg("This itinerary was deleted."))
-  return changes.reduce(applyChange, base)
+  return withMaps(changes.reduce(applyChange, base), own)
+}
+
+/** The trip's map, from the server. An older answer without it falls back to their own plan. */
+const mapsOfTrip = (trip: FullItinerary, access?: Access): Pick<Access, "maps" | "ratings"> =>
+  trip.maps ? { maps: trip.maps, ratings: trip.ratings } : { maps: access?.maps ?? "open", ratings: access?.ratings ?? false }
+
+const withMaps = (trip: FullItinerary, access?: Access): FullItinerary => ({ ...trip, ...mapsOfTrip(trip, access) })
+
+/** Picks the map for this trip. True when the map itself changed, so the planner has to start over. */
+function applyTripMaps(trip: FullItinerary, access: Access) {
+  const next = mapsOfTrip(trip, access)
+  const wanted = mapsFor(next)
+  const was = usesGoogle()
+  chooseMaps(next)
+  if (wanted.map) {
+    const language = searchLanguage()
+    if (googleNeedsReload(language)) {
+      location.reload()
+      return true
+    }
+    noteGoogleLanguage(language)
+  }
+  return was !== wanted.map
 }
 
 const toItem = ({ id, name, placeCount, role, readOnly }: ItinerarySummary): Item => ({ id, name, placeCount, ...(role && { role }), ...(readOnly && { readOnly }) })
@@ -188,12 +212,13 @@ async function load(settings: Settings, access: Access, keep?: string, listed?: 
   const trip = await fetchTrip(id)
   if (mine !== turn) return
   const isSame = data?.trip.id === id
+  const swapped = applyTripMaps(trip, access)
   set({
     settings,
     access,
     library: { currentId: id, items: withName(items, trip) },
     trip: isSame ? { ...trip, display: data!.trip.display } : trip,
-    session: (data?.session ?? 0) + Number(!isSame),
+    session: (data?.session ?? 0) + Number(!isSame || swapped),
   })
   if (lost) sayLost(lost)
 }
@@ -254,7 +279,7 @@ async function begin() {
   const access = polar && polar !== "waiting" ? polar.access : me.access
   if (polar === "waiting") toast.info(t("Your payment is on its way"), { description: t("Your plan starts as soon as it arrives. This can take a few minutes.") })
   else if (polar?.isNew && access.plan && access.plan !== "free") toast.success(t("You're on {plan}", { plan: t(PLAN_NAMES[access.plan]) }))
-  // Before the planner shows, which picks its map by this.
+  // Until the trip is here: then its host's plan decides.
   chooseMaps(access)
   // From when Free kept trips in the tab only: one that was open through the update is saved now.
   moveHeld(userId)
@@ -310,10 +335,12 @@ export async function refreshAccess() {
   if (!data?.access.plan && !data?.access.mustConfirm) return
   const me = await getMe().catch(() => null) // offline: next time
   if (!me || !data || me.user.id !== box.userId) return
-  // Another map, which a page can't swap for the one it has.
-  if (JSON.stringify(mapsFor(me.access)) !== JSON.stringify(mapsFor(data.access))) return location.reload()
+  const trip = await fetchTrip(data.trip.id).catch(() => null)
+  if (!data || (trip && data.trip.id !== trip.id)) return
+  const open = trip ? { ...trip, display: data.trip.display } : data.trip
+  const swapped = applyTripMaps(open, me.access)
   const moved = me.access.plan !== data.access.plan
-  set({ access: me.access })
+  set({ access: me.access, trip: open, ...(swapped && { session: data.session + 1 }) })
   // Which trips can be changed goes by the plan.
   if (moved) void refresh()
 }
@@ -338,9 +365,12 @@ export async function refresh() {
     if (data.trip.id !== id || roleChanges !== before) return
     // The tab and filters stay as they are here: they may be different on purpose.
     const items = list.itineraries.map(toItem)
+    const trip = fresh ? { ...fresh, display: data.trip.display } : data.trip
+    const swapped = fresh ? applyTripMaps(trip, data.access) : false
     set({
       library: { currentId: id, items: fresh ? withName(items, fresh) : items },
-      ...(fresh && { trip: { ...fresh, display: data.trip.display } }),
+      ...(fresh && { trip }),
+      ...(swapped && { session: data.session + 1 }),
     })
   } catch {
     // Offline: next time.
@@ -354,11 +384,17 @@ export async function catchUp(id: string) {
   // Their own changes go first: catching up would only have to put them back on top.
   if (!data || box.busy || refreshing || data.trip.id !== id) return true
   try {
-    const { updatedAt } = await getVersion(id)
-    if (data.trip.id === id && data.trip.updatedAt !== updatedAt) {
+    const version = await getVersion(id)
+    if (data.trip.id !== id) return true
+    if (data.trip.updatedAt !== version.updatedAt) {
       await refresh()
       // Someone may have joined or left.
       lookAgain()
+    } else if (version.maps && (data.trip.maps !== version.maps || data.trip.ratings !== version.ratings)) {
+      // The host's plan changed: the trip itself didn't.
+      const trip = { ...data.trip, maps: version.maps, ratings: version.ratings }
+      const swapped = applyTripMaps(trip, data.access)
+      set({ trip, ...(swapped && { session: data.session + 1 }) })
     }
   } catch (e) {
     if (!(e instanceof ApiRequestError) || (e.status !== 404 && e.status !== 401)) return false
@@ -431,6 +467,7 @@ export function chooseLang(language: Lang) {
 /** Puts another itinerary on screen. */
 function show(trip: FullItinerary, items: Item[]) {
   const { trip: left, session } = data!
+  applyTripMaps(trip, data!.access)
   const counted = items.map((i) => (i.id === left.id ? { ...i, placeCount: left.places.length } : i))
   set({ trip, library: { currentId: trip.id, items: counted }, session: session + 1 })
 }
@@ -519,7 +556,7 @@ function openNew(name: string | null) {
   turn++
   const body = { id: crypto.randomUUID(), name: cleanItineraryName(name), open: true }
   box.add({ method: "POST", path: "/itineraries", body })
-  show(newItinerary(body), [...data!.library.items, { id: body.id, name: body.name, placeCount: 0 }])
+  show(newItinerary({ ...body, maps: data!.access.maps, ratings: data!.access.ratings }), [...data!.library.items, { id: body.id, name: body.name, placeCount: 0 }])
 }
 
 export function renameItinerary(name: string) {

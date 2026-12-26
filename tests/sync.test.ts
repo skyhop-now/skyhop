@@ -516,12 +516,18 @@ describe("with an account", () => {
     display: FIRST_DISPLAY,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
+    maps: undefined as unknown as FullItinerary["maps"],
+    ratings: undefined as unknown as boolean,
     ...more,
   })
   const summary = ({ id, name, places, days, createdAt, updatedAt }: FullItinerary) => ({ id, name, placeCount: places.length, dayCount: days.length, createdAt, updatedAt })
 
   /** Loads the planner's data from a server with these itineraries. The first is open. */
   async function open(trips: FullItinerary[], language: Settings["language"] = null, slow = false, access = ACCESS, more: object[] = []) {
+    for (const trip of trips) {
+      trip.maps ??= access.maps
+      trip.ratings ??= access.ratings
+    }
     const sent: Change[] = []
     const settings: Settings = { currentItineraryId: trips[0].id, sidebarWidth: null, routeBikes: true, stayFilters: null, language }
     vi.stubGlobal("fetch", async (url: string, { method, body }: { method: string; body?: string }) => {
@@ -531,7 +537,12 @@ describe("with an account", () => {
         sent.push(change)
         if (slow) await new Promise((done) => setTimeout(done, 300))
         // Like the real one, it has a trip that was sent along from then on.
-        if (method === "POST" && path === "/itineraries" && !trips.some((t) => t.id === change.body.id)) trips.push(blank(change.body.id, { name: change.body.name, ...change.body.trip }))
+        if (method === "POST" && path === "/itineraries" && !trips.some((t) => t.id === change.body.id)) {
+          const made = blank(change.body.id, { name: change.body.name, maps: access.maps, ratings: access.ratings, ...change.body.trip })
+          made.maps ??= access.maps
+          made.ratings ??= access.ratings
+          trips.push(made)
+        }
         const gone = method === "DELETE" ? trips.findIndex((t) => path === `/itineraries/${t.id}`) : -1
         if (gone >= 0) trips.splice(gone, 1)
         return Response.json({})
@@ -539,7 +550,7 @@ describe("with an account", () => {
       if (path === "/me") return Response.json({ user: { id: "u1", name: "A", email: "a@example.com", image: null }, settings, access })
       if (path === "/itineraries") return Response.json({ currentId: trips[0]?.id ?? null, itineraries: [...trips.map(summary), ...more] })
       const asked = trips.find((t) => path === `/itineraries/${t.id}/version`)
-      if (asked) return Response.json({ updatedAt: asked.updatedAt })
+      if (asked) return Response.json({ updatedAt: asked.updatedAt, maps: asked.maps, ratings: asked.ratings })
       const found = trips.find((t) => path === `/itineraries/${t.id}`)
       return found ? Response.json(found) : Response.json({ error: { code: "not_found", message: "This itinerary doesn't exist." } }, { status: 404 })
     })
@@ -834,5 +845,23 @@ describe("with an account", () => {
     expect(categoryName("餐饮")).toBe("餐飲")
     setLang("es")
     expect(errorText(error)).toBe("No caben más.")
+  })
+
+  test("on Free, a paid host's trip uses Google Maps, and their own trip goes back to OpenStreetMap", async () => {
+    vi.stubEnv("VITE_GOOGLE_MAPS_API_KEY", "a-key")
+    const trips = [blank("host", { name: "Ours", maps: "google", ratings: true }), blank("mine", { name: "Mine", maps: "open", ratings: false })]
+    const { library } = await open(trips, null, false, FREE)
+    const google = (await load("google")) as { usesGoogle(): boolean; showsRatings(): boolean }
+    expect([google.usesGoogle(), google.showsRatings()]).toEqual([true, true])
+    expect(await library.openItinerary("mine")).toBe(true)
+    expect([google.usesGoogle(), google.showsRatings()]).toEqual([false, false])
+    expect(await library.openItinerary("host")).toBe(true)
+    expect([google.usesGoogle(), google.showsRatings()]).toEqual([true, true])
+    // Opening saves which trip is current; catching up waits until that's sent.
+    trips[0] = { ...trips[0], maps: "open", ratings: false }
+    await vi.waitFor(async () => {
+      expect(await library.catchUp("host")).toBe(true)
+      expect([google.usesGoogle(), google.showsRatings()]).toEqual([false, false])
+    }, 3000)
   })
 })

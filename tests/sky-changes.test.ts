@@ -47,7 +47,7 @@ beforeEach(async () => {
   vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} })
   vi.stubGlobal("addEventListener", () => {})
   vi.stubGlobal("document", { documentElement: {}, head: node, createElement: () => node, createTextNode: () => node, addEventListener: () => {} })
-  open.trip = { id: "trip", name: "Osaka", createdAt: "", updatedAt: "", categories: FIRST_CATEGORIES, places: [place("castle"), place("aquarium")], days: [day("one", ["castle"]), day("two", ["aquarium"])], display: FIRST_DISPLAY }
+  open.trip = { id: "trip", name: "Osaka", createdAt: "", updatedAt: "", maps: "google", ratings: true, categories: FIRST_CATEGORIES, places: [place("castle"), place("aquarium")], days: [day("one", ["castle"]), day("two", ["aquarium"])], display: FIRST_DISPLAY }
   sky = (await load("sky")) as typeof sky
   ;({ startUndo } = (await load("sky-edit")) as { startUndo: typeof startUndo })
   const { skyChanges } = (await load("sky-changes")) as { skyChanges: (options: object) => Changes }

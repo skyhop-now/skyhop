@@ -81,6 +81,29 @@ describe("Google Maps", () => {
     await who.send("PATCH", "/me/settings", { maps: "google", ratings: true, access: { maps: "google", ratings: true } })
     expect((await getMe(who)).access).toMatchObject({ maps: "open", ratings: false })
   })
+
+  test("a Free guest gets Google Maps in a paid host's trip, from the host's plan", async () => {
+    const [host, guest] = [await signUp(t), await signUp(t)]
+    await give(host, "plus")
+    const { id } = await newItinerary(host, fullTrip())
+    await gone(host.post("/invitations", { itineraryId: id, email: guest.email }))
+    await gone(guest.post(`/invitations/${id}/accept`, {}))
+    expect((await getMe(guest)).access).toMatchObject({ plan: "free", maps: "open", ratings: false })
+    expect(await read(guest, id)).toMatchObject({ maps: "google", ratings: true })
+    expect(await ok<{ maps: string; ratings: boolean }>(guest.get(`/itineraries/${id}/version`))).toMatchObject({ maps: "google", ratings: true })
+    expect(await read(host, id)).toMatchObject({ maps: "google", ratings: true })
+    // Their own trip stays on OpenStreetMap.
+    const own = await newItinerary(guest)
+    expect(own).toMatchObject({ maps: "open", ratings: false })
+    expect(await read(guest, own.id)).toMatchObject({ maps: "open", ratings: false })
+    // Paying themselves doesn't change whose trip the shared one is, and the host's plan ending does.
+    await give(guest, "premium")
+    await give(host, "plus", new Date(Date.now() - 1000))
+    expect(await read(guest, id)).toMatchObject({ maps: "open", ratings: false })
+    expect(await ok<{ maps: string; ratings: boolean }>(guest.get(`/itineraries/${id}/version`))).toMatchObject({ maps: "open", ratings: false })
+    await give(host, "premium")
+    expect(await read(guest, id)).toMatchObject({ maps: "google", ratings: true })
+  })
 })
 
 describe("before the plans start", () => {

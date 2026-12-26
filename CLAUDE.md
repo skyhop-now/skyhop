@@ -39,7 +39,7 @@ the real ones, `cp .env.example .env.local`, fill in what you need, and restart.
 | Name | Without it |
 | --- | --- |
 | `GEMINI_API_KEY` and `MONID_API_KEY` (both) | Sky answers with a sample |
-| `VITE_GOOGLE_MAPS_API_KEY` | OpenStreetMap's map and search, which miss many small places. With it, and once the plans are on, only Plus and Premium get Google |
+| `VITE_GOOGLE_MAPS_API_KEY` | OpenStreetMap's map and search, which miss many small places. With it, and once the plans are on, Plus and Premium get Google, and so does anyone in a trip they host |
 | `NAVITIME_API_KEY`, `YELP_API_KEY` | No fares in Japan, no Yelp photos |
 
 Make your own keys for development. `.env.local` is git-ignored; never commit it. Anything that starts with `VITE_` ends up in the browser
@@ -59,7 +59,7 @@ for everyone to see, so a secret must never have that prefix.
 | `npm run build` | Types, then the production build into `dist/` |
 | `npm run db:generate` | Writes a migration after `server/db/schema.ts` changed |
 
-Before every push, `npm test`, `npm run lint` and `npm run build` should pass. There's no CI that does it for you.
+Before every push, `npm test`, `npm run lint` and `npm run build` should pass. GitHub Actions runs the same checks on every pull request to `main` and on every push to `main`: typecheck, lint, the full test suite against Postgres 17 (`TEST_DATABASE_URL`), the production build, and a check that `drizzle-kit generate` writes nothing new.
 
 Only one dev server can use `.data/` at a time. For a second one: `SKYHOP_DATA_DIR=/tmp/skyhop-two npm run dev -- --port 5174`.
 
@@ -213,7 +213,7 @@ The key is in the page for everyone, also on Free, so someone can call Google wi
 **What someone on Free can still cost**
 
 - Their one question for Sky, at most "Plan 3 days": 4 Gemini calls, 6 to 9 searches, and about 15 places on Google at $17 per 1,000, up to 3 lookups each. About $0.30 of Google once the 5,000 free ones a month are used, and more with spares.
-- Nothing for the map, search, ratings and photos: on Free those are OpenStreetMap's, and Google's ratings, photos and reviews aren't asked for.
+- Nothing for the map, search, ratings and photos on their own trips: on Free those are OpenStreetMap's, and Google's ratings, photos and reviews aren't asked for. In a Plus or Premium host's trip they use Google like the host, and those lookups count.
 - It's held back by one question for each account, a confirmed email address first, 5 free tries a day from one network (`TRIES_PER_NETWORK`) and 200 questions a day for all who don't pay.
 
 **What changes the cost**
@@ -230,7 +230,7 @@ The key is in the page for everyone, also on Free, so someone can call Google wi
 | `STOPS_A_DAY`, `CANDIDATES`, `MOST_MORE` | `server/sky.ts` | At most 14 stops a day with spares, 10 ideas, 10 things to add |
 | The model, `maxOutputTokens`, `thinkingLevel` | `server/gemini.ts` | Flash, 12,000 for each call, low |
 | `KEEP_MS`, `DAY_MS` | `server/monid.ts` | Searches are kept for a week and shared by everyone. A day for events. `privacy.html` says so |
-| `RATING_FIELDS` | `src/lib/ratings.ts` | Ratings make finding a place dearer. Only asked for on Plus and Premium (`showsRatings`) |
+| `RATING_FIELDS` | `src/lib/ratings.ts` | Ratings make finding a place dearer. Only asked for when the open trip's host has Plus or Premium (`showsRatings`) |
 | `PER_HOUR`, `PER_DAY`, `UNPAID_PER_DAY` | `server/plans.ts` | 60 an hour and 200 a day for each person, 200 a day for all who don't pay |
 | `PER_INBOX`, `PER_DAY` | `server/confirm.ts` | 5 confirmation emails a day to one inbox, 200 a day to everyone. Resend counts each one |
 
@@ -247,8 +247,8 @@ A week's plan counts as **one question**, like "do I need cash?", though it cost
 | Hosts a shared trip | No | Up to 5 people | Up to 10 people |
 | Others' changes to a shared trip | Within about 3 seconds, or at once when the host is on Premium | The same | At once |
 | A new invitation | Within about 3 seconds | Within about 3 seconds | At once |
-| Map and place search | OpenStreetMap | Google Maps | Google Maps |
-| Google's ratings, photos and reviews | No | Yes | Yes |
+| Map and place search | OpenStreetMap, or Google Maps in a Plus or Premium host's trip | Google Maps | Google Maps |
+| Google's ratings, photos and reviews | No, unless the trip's host has Plus or Premium | Yes | Yes |
 
 - What each plan allows is in `server/plans.ts`. Prices and promises are in `src/landing/pricing.tsx`. Keep the two the same.
 - **They're off until `SKYHOP_PLANS` is `on`.** Without payments set up too, that would leave everyone on Free.
@@ -265,7 +265,7 @@ A week's plan counts as **one question**, like "do I need cash?", though it cost
 - **Free keeps one trip**: the oldest of their own, by when it was made and then by id (`changeable`). Someone back on Free with more can read and delete all of them, change only that one, and make no new one while they have one (`needRoomForTrip`, 422 `limit_reached`). Trips they joined don't count. A summary that can't be changed has `readOnly: true`, and the sidebar says so.
 - **When a host's plan ends**, the guests stay. The trip goes on working for everyone if it's the host's oldest, and is otherwise read-only for everyone. Nobody new gets in, also with an invitation or a code from before, until the host pays again. A Premium host with more than 5 people who goes to Plus keeps them all, and nobody new gets in until it's within 5.
 - Trips and chats are kept the same way on every plan: trips through the outbox, chats in `localStorage`. `src/lib/tab-store.ts` only picks up a trip that a page from before this handed over as it reloaded.
-- **Free gets OpenStreetMap's map and search, and no Google ratings, photos or reviews.** `access.maps` and `access.ratings` say so, `chooseMaps` in `src/lib/google.ts` applies them once before the planner shows, and the code asks `usesGoogle()`, `showsRatings()` and `findsOnGoogle()`, never the key. Another plan reloads the page, as a page can't swap its map. Nothing on the server pays Google, so there's nothing for it to refuse: see "What a question costs".
+- **Free gets OpenStreetMap's map and search, and no Google ratings, photos or reviews, except in a trip whose host has Plus or Premium.** `GET /itineraries/:id` says so in `maps` and `ratings`, worked out from the host's plan in the same read. `chooseMaps` in `src/lib/google.ts` applies them for the open trip, and again when they switch, and the code asks `usesGoogle()`, `showsRatings()` and `findsOnGoogle()`, never the key. `GET /itineraries/:id/version` carries the same two, so a guest's map follows if the host's plan ends. Nothing on the server pays Google, so there's nothing for it to refuse: see "What a question costs".
 - A place that was kept without a photo is looked up again on a paid plan, so trips made on Free get their photos after an upgrade.
 - **Sky waits for a confirmed email address** from people who don't pay (`mustConfirm` in `server/confirm.ts`, asked in `spendQuestion` before anything is counted, 403 `unconfirmed`). See "Accounts" below.
 - `GET /me` tells the app what's allowed, in `access`: `trips`, `people` (0: can't host), `maps`, `ratings`, `sky` and `mustConfirm`. That's only for showing it. Hiding a button protects nothing: the server must refuse too.
@@ -303,9 +303,9 @@ Shorter, as each file says at its top what it does and why. [docs/guide.md](docs
 
 **The map and search**
 
-- Leaflet with MapLibre shows OpenStreetMap; with `VITE_GOOGLE_MAPS_API_KEY` it's Google Maps for those whose plan has it (`src/components/travel-map.tsx`, `google-travel-map.tsx`, picked in `src/App.tsx` by `usesGoogle()`). Pins are drawn in `src/lib/pins.ts`.
-- Search is Google's with that key and plan (`src/lib/google-search.ts`), or else OpenStreetMap's through Geoapify (`src/lib/geoapify.ts`, `VITE_GEOAPIFY_API_KEY`), which a hosted site needs. Everyone on Free searches this way, and its credits are shared by the whole site.
-- A place's photo, hours and rating are looked up in the browser (`src/lib/place-info.ts`, `google-photos.ts`, `ratings.ts`), Google's only on Plus and Premium. A pin only shows once its photo is there (`src/lib/spot-ready.ts`).
+- Leaflet with MapLibre shows OpenStreetMap; with `VITE_GOOGLE_MAPS_API_KEY` it's Google Maps when the open trip's host has it (`src/components/travel-map.tsx`, `google-travel-map.tsx`, picked in `src/App.tsx` by `usesGoogle()`). Pins are drawn in `src/lib/pins.ts`.
+- Search is Google's with that key and the host's plan (`src/lib/google-search.ts`), or else OpenStreetMap's through Geoapify (`src/lib/geoapify.ts`, `VITE_GEOAPIFY_API_KEY`), which a hosted site needs. On Free, their own trips search this way, and its credits are shared by the whole site.
+- A place's photo, hours and rating are looked up in the browser (`src/lib/place-info.ts`, `google-photos.ts`, `ratings.ts`), Google's when the open trip's host has Plus or Premium. A pin only shows once its photo is there (`src/lib/spot-ready.ts`).
 
 **Days and routes**
 

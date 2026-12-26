@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import type { Itineraries } from "@/components/advanced-menu"
 import { AppSidebar, type View } from "@/components/app-sidebar"
@@ -21,7 +21,7 @@ import { CLOSE_MS, JoinSky, PART_MS } from "@/components/join-sky"
 import { MealDialog } from "@/components/meal-dialog"
 import { isFoodCategory } from "@/lib/meals"
 import { loadSidebarWidth } from "@/lib/sidebar-width"
-import { GOOGLE_MAPS_API_KEY, usesGoogle } from "@/lib/google"
+import { GOOGLE_MAPS_API_KEY, noteGoogleLanguage, usesGoogle } from "@/lib/google"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
@@ -62,10 +62,9 @@ import { errorText } from "@/lib/api"
 import { CATEGORY_COLORS, type Candidate, type Category, type Day, type Place } from "@/lib/types"
 import { categoryName, count, dayName, searchLanguage, t, useLang } from "@/lib/i18n"
 
-// The map is most of the code. Which one depends on the plan, so it's fetched once the account is here, with the planner.
-const MapView = lazy(() =>
-  usesGoogle() ? import("@/components/google-travel-map").then((m) => ({ default: m.GoogleTravelMap })) : import("@/components/travel-map").then((m) => ({ default: m.TravelMap })),
-)
+// The map is most of the code. Which one depends on the open trip's host, so both can load in one visit.
+const GoogleMapView = lazy(() => import("@/components/google-travel-map").then((m) => ({ default: m.GoogleTravelMap })))
+const OsmMapView = lazy(() => import("@/components/travel-map").then((m) => ({ default: m.TravelMap })))
 
 /** Appears together with the map. */
 function Mounted({ onMount }: { onMount: () => void }) {
@@ -183,9 +182,7 @@ export default function App({ revealed = true }: { revealed?: boolean }) {
         />
       ) : usesGoogle() ? (
         // Google Maps can only be loaded in one language per visit, so not before the account has said which.
-        <APIProvider apiKey={GOOGLE_MAPS_API_KEY} language={searchLanguage()} libraries={["places", "marker"]}>
-          {planner}
-        </APIProvider>
+        <GoogleMaps language={searchLanguage()}>{planner}</GoogleMaps>
       ) : (
         planner
       )}
@@ -194,6 +191,16 @@ export default function App({ revealed = true }: { revealed?: boolean }) {
       {sky && <JoinSky {...sky} />}
       <Toaster theme={dark ? "dark" : "light"} position="bottom-right" />
     </>
+  )
+}
+
+/** Loads Google's map in this language, and remembers it: the script can't change language later. */
+function GoogleMaps({ language, children }: { language: string; children: ReactNode }) {
+  useEffect(() => noteGoogleLanguage(language), [language])
+  return (
+    <APIProvider apiKey={GOOGLE_MAPS_API_KEY} language={language} libraries={["places", "marker"]}>
+      {children}
+    </APIProvider>
   )
 }
 
@@ -221,6 +228,7 @@ function Loading({ failure, onRetry }: { failure: Error | null; onRetry: () => v
 }
 
 function Planner({ itineraries, revealed }: { itineraries: Itineraries; revealed: boolean }) {
+  const MapView = usesGoogle() ? GoogleMapView : OsmMapView
   const saved = useTravelStore()
   const lang = useLang()
   // Common category names and "Day 1" are shown in the chosen language, whichever one they were saved in.

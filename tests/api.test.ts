@@ -201,7 +201,7 @@ describe("itineraries", () => {
     const who = await signUp(t)
     const id = uid()
     const made = await ok<FullItinerary>(who.post("/itineraries", { id, name: null }), 201)
-    expect(made).toEqual({ id, name: null, categories: FIRST_CATEGORIES, places: [], days: [], display: FIRST_DISPLAY, createdAt: expect.any(String), updatedAt: expect.any(String) })
+    expect(made).toEqual({ id, name: null, categories: FIRST_CATEGORIES, places: [], days: [], display: FIRST_DISPLAY, createdAt: expect.any(String), updatedAt: expect.any(String), maps: "google", ratings: true })
     expect(new Date(made.createdAt).toISOString()).toBe(made.createdAt)
     expect(new Date(made.updatedAt).toISOString()).toBe(made.updatedAt)
     expect(await read(who, id)).toEqual(made)

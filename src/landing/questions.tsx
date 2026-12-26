@@ -17,7 +17,7 @@ const watchWide = (changed: () => void) => {
 
 const QUESTIONS = [
   { ask: msg("Do I have to pay today?"), answer: msg("No. You can start for free, without a card. Plus and Premium are paid plans.") },
-  { ask: msg("What can I do for free?"), answer: msg("Plan a trip on the map, save it, join a friend's trip, and try Sky, the AI, once. For more trips, Google Maps, more of Sky, or to invite others to your trip, you need Plus or Premium.") },
+  { ask: msg("What can I do for free?"), answer: msg("Plan a trip on the map, save it, join a friend's trip, and try Sky, the AI, once. In a trip hosted by someone on Plus or Premium you get Google Maps too. For more trips, Google Maps on your own trips, more of Sky, or to invite others to your trip, you need Plus or Premium.") },
   { ask: msg("What is Sky?"), answer: msg("Sky is the AI in SkyHop. Tell it what you're after, and it looks through TikTok, Instagram and YouTube for places people recommend. Then it pins them on your map, with a link to each post.") },
   { ask: msg("What's the difference between Plus and Premium?"), answer: msg("Plus gives you 100 questions for Sky a month and trips for 5 people. Premium has no set number of questions, trips for 10 people, and changes that show at once for everyone in your trip.") },
   { ask: msg("What happens when I reach the limit on Plus?"), answer: msg("Sky takes a break until your limit resets. Your trip stays saved, and you can keep planning on the map.") },

@@ -185,12 +185,12 @@ still work with the new tables: add first, and remove in a later deployment.
 ## Plans: Free, Plus and Premium
 
 What each plan allows is in `server/plans.ts`. **Leave this off until people can pay**: from the moment it's on, everyone without a plan is on Free,
-which keeps one trip, can't invite anyone, and gets OpenStreetMap instead of Google Maps.
+which keeps one trip, can't invite anyone, and gets OpenStreetMap instead of Google Maps, except in a trip hosted by someone on Plus or Premium.
 Trips they saved before stay: they can open and delete all of them, but only change the oldest.
 
 Two things outside the code decide what Free costs and how well it works:
 
-- **The Google Maps key is in the page for everyone**, also on Free, where only Sky uses it. In Google Cloud, restrict it to the site's address
+- **The Google Maps key is in the page for everyone**, also on Free, where Sky uses it and so does a trip whose host pays. In Google Cloud, restrict it to the site's address
   and to **Maps JavaScript API** and **Places API (New)**, and set a daily quota for each. The quota is what limits the bill: nothing on the server counts these lookups.
 - **Search on Free is OpenStreetMap's.** Set `VITE_GEOAPIFY_API_KEY` ([guide](guide.md)), as the services without a key turn hosted sites away. Its free plan's credits are shared by everyone.
 

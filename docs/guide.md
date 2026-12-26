@@ -69,8 +69,8 @@ The free plan covers 3,000 credits a day: a search request costs 1, and hotels o
 
 Without a Google key, search uses OpenStreetMap (Geoapify or Photon while typing, plus Nominatim on Enter), preferring places near
 what the map shows. It still misses many businesses, English names and misspellings.
-With a Google key, the app uses Google Places search and a Google map instead. Once the plans are on, only Plus and Premium get those, with Google's ratings, photos and reviews;
-Free stays on OpenStreetMap, and uses Google only to find the places of Sky's one answer.
+With a Google key, the app uses Google Places search and a Google map instead. Once the plans are on, Plus and Premium get those, with Google's ratings, photos and reviews, and so does anyone in a trip they host.
+On Free, their own trips stay on OpenStreetMap, and use Google only to find the places of Sky's one answer.
 
 1. In [Google Cloud Console](https://console.cloud.google.com), create a project and add billing.
 2. Enable **Maps JavaScript API** and **Places API (New)**.

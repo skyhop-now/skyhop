@@ -62,6 +62,8 @@ const start = (): FullItinerary => ({
   name: "Osaka",
   createdAt: "",
   updatedAt: "",
+  maps: "google",
+  ratings: true,
   categories: [...FIRST_CATEGORIES],
   places: [
     place("castle", { notes: "Go early", cost: yen(1200), booking: "done" }),

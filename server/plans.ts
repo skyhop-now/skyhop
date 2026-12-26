@@ -164,6 +164,12 @@ async function rulesFor(db: Db | Tx, userId: string) {
 /** Plus or Premium, also one we gave them. */
 const pays = (plan: Plan | null) => plan === "plus" || plan === "premium"
 
+/** Whose map and ratings a trip uses: its host's plan, so a guest sees what the host sees. */
+export async function mapsOf(db: Db | Tx, hostId: string): Promise<Pick<Access, "maps" | "ratings">> {
+  const { maps, ratings } = await rulesFor(db, hostId)
+  return { maps, ratings }
+}
+
 /** What the app shows. It's worked out again for each request that needs it. */
 export async function accessOf(db: Db, who: Person): Promise<Access> {
   await catchUp(db, who.id)
