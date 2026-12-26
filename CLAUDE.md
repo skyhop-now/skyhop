@@ -250,11 +250,17 @@ A week's plan counts as **one question**, like "do I need cash?", though it cost
 | Map and place search | OpenStreetMap | Google Maps | Google Maps |
 | Google's ratings, photos and reviews | No | Yes | Yes |
 
-- What each plan allows is in `server/plans.ts`. Prices and promises are in `src/landing/pricing.tsx`. Keep the two the same.
+- What each plan allows is in `server/plans.ts`. Prices the site shows are in `shared/prices.ts`; `src/landing/pricing.tsx` reads them. Polar is what people are charged: keep its products the same.
 - **They're off until `SKYHOP_PLANS` is `on`.** Without payments set up too, that would leave everyone on Free.
   Until then everyone can save, host up to 5 people, has Google Maps and 7 days from Sky, and asks Sky 30 times a day.
 - The `subscription` table says who has which plan. No row, or one that has ended, means Free. Only `syncPlan` writes to it, with
   what Polar says someone pays for. Never add a way for a request to set a plan.
+- A **Trip Pass** is Plus for 30 days, paid once. It is hidden, and checkout refuses it, until `POLAR_TRIP_PASS_PRODUCT` is set.
+  Only the Polar webhook grants it, after asking Polar about that order (`syncTripPass`). Each Polar order id is unique in
+  `trip_pass_order`, so a replay never extends it twice. `trip_pass.expires_at` is read on each request. A second pass adds
+  30 days from the later of the purchase and the current end. A refund rebuilds the end from the orders that remain. The effective plan is the
+  highest of an active subscription and an unexpired pass, so a Premium subscriber who buys a pass stays on Premium. A host
+  with a pass counts as Plus.
 - [Polar](https://polar.sh) takes the payments (`server/polar.ts`, `server/routes/payments.ts`, `src/lib/purchase.ts`). Its webhook only says who changed; the server then
   asks Polar what they have. Deleting an account cancels the subscription first. Setting it up: [docs/deploy.md](docs/deploy.md).
 - A plan's button on the landing page opens Polar's page itself (`buy` in `src/lib/purchase.ts`). Only someone who isn't logged in sees the login page, and goes on to pay from there.
@@ -399,7 +405,8 @@ Update this part when it changes.
 - **The Mac app doesn't know about plans yet.** It still uses Google Maps for everyone, and from Sky it gets a 403 `unconfirmed` with no button to send the email again.
 - **Every download button says "Coming Soon!"**, also the Mac's: its installer is in a private repo and Apple hasn't checked it yet. The old link and install steps are in the git history of `src/landing/download.tsx`.
 - **Pushing changes at once is on `main`** since December 25, 2026, for Premium and for everyone who pays in a Premium host's trip. It only works once the two `SKYHOP_SUPABASE_…` settings are in Vercel, and it hasn't been seen working against the real Supabase project yet: try it with two browsers. The pricing page promises it since December 26, 2026 ("Instant updates"), invitations included, so it has to work. Next: private channels instead of public ones.
-- **The new split of the plans is built on the branch `tiers`, not on `main` yet**, as of December 26, 2026: one saved trip on Free, free guests, 5 or 10 people by the host's plan, OpenStreetMap on Free, 3 days from Sky on Free, and a confirmed email address before Sky. Not tested against real Google, real Resend or the real Supabase project. Accounts from before it aren't asked to confirm.
+- **The new split of the plans is on `main`** since December 26, 2026 (pull request 17): one saved trip on Free, free guests, 5 or 10 people by the host's plan, OpenStreetMap on Free, 3 days from Sky on Free, and a confirmed email address before Sky. Not tested against real Google, real Resend or the real Supabase project. Accounts from before it aren't asked to confirm.
+- **Lower prices and a Trip Pass are on the branch `pricing-2027`**, not on `main` yet: Plus $24.99 a month, Premium $39.99 a month, and a $29 pass that stays hidden until `POLAR_TRIP_PASS_PRODUCT` is set. Polar products and Vercel are unchanged until Max updates them.
 
 ## For AI agents
 

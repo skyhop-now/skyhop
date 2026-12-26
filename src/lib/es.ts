@@ -757,6 +757,7 @@ export const es: Record<keyof typeof zh, string> = {
   "Manage Subscription": "Gestionar suscripción",
   "Payments aren't available right now. Try again in a few minutes.": "Los pagos no están disponibles ahora. Inténtalo de nuevo en unos minutos.",
   "The plans aren't on sale yet.": "Los planes aún no están a la venta.",
+  "The Trip Pass isn't on sale.": "El pase de viaje no está a la venta.",
   "That's a lot of tries for one day. Try again tomorrow.": "Son muchos intentos para un día. Inténtalo de nuevo mañana.",
   "Free keeps one itinerary. Get Plus or Premium for more.": "El plan gratis guarda un itinerario. Consigue Plus o Premium para tener más.",
   "Free keeps one itinerary, your oldest. Get Plus or Premium to change this one.": "El plan gratis guarda un itinerario, el más antiguo. Consigue Plus o Premium para cambiar este.",
@@ -969,4 +970,9 @@ export const es: Record<keyof typeof zh, string> = {
   "On my way!": "¡Voy!",
   "Demo": "Demo",
   "Demo of SkyBuddies: making an invite code for a trip, sending it to a friend, and the friend joining the trip with it": "Demo de SkyBuddies: crear un código de invitación para un viaje, enviárselo a un amigo y que el amigo se una al viaje con él",
+  "Trip Pass": "Pase de viaje",
+  "Plus for {n} days, paid once. For one trip, without a subscription.": "Plus durante {n} días, pagado una vez. Para un viaje, sin suscripción.",
+  once: "una vez",
+  "Get Trip Pass": "Elegir el pase de viaje",
+  "Trip Pass until {date}": "Pase de viaje hasta el {date}",
 }

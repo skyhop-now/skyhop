@@ -188,7 +188,10 @@ export const Language = z.enum(["en", "zh", "es"])
 /** What Sky can read. Other text files go as plain text. */
 export const FILE_TYPES = ["image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain"] as const
 
-export const StartCheckout = z.object({ plan: z.enum(["plus", "premium"]), every: z.enum(["month", "year"]) })
+export const StartCheckout = z.union([
+  z.object({ plan: z.enum(["plus", "premium"]), every: z.enum(["month", "year"]) }),
+  z.object({ pass: z.literal("trip") }),
+])
 
 /** A question for Sky, the AI, with what's planned. */
 const AreaRef = z.string().regex(/^a\d{1,4}$/)
@@ -505,6 +508,8 @@ export type Access = {
   renewsAt: string | null
   /** Whether they pay for it themselves, so they can change or cancel it. */
   paid: boolean
+  /** When a Trip Pass ends, if they have one that hasn't. Plus from a pass alone still has this. */
+  passEndsAt: string | null
   /** How many trips of their own they can have and change. Those they joined don't count. */
   trips: number
   /** How many people a trip they host can have, with them. 0: they can join trips, not host one. */
@@ -549,7 +554,7 @@ export type Invitation = { id: string; name: string | null; people: Person[]; da
 export type JoinCode = { code: string; endsAt: string }
 export type InvitationList = { invitations: Invitation[] }
 /** Which ways of signing in are set up on this server. */
-export type Config = { google: boolean; apple: boolean; passwordReset: boolean; /** Google and Apple also work from the Mac app. */ macApp: boolean; /** Plans can be bought. */ payments: boolean; /** For counting visits with PostHog, and whether to ask before that. */ metrics: { key: string; askFirst: boolean } | null }
+export type Config = { google: boolean; apple: boolean; passwordReset: boolean; /** Google and Apple also work from the Mac app. */ macApp: boolean; /** Plans can be bought. */ payments: boolean; /** A Trip Pass can be bought. Hidden until Polar has the product. */ tripPass: boolean; /** For counting visits with PostHog, and whether to ask before that. */ metrics: { key: string; askFirst: boolean } | null }
 /** A page at Polar to go to. */
 export type PageLink = { url: string }
 

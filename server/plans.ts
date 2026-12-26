@@ -1,11 +1,12 @@
 import { and, asc, eq, gt, isNotNull, isNull, lt, or } from "drizzle-orm"
 import { LIMITS, TRIP_DAYS, TRIP_DAYS_FREE, type Access, type Plan } from "../shared/api.js"
 import type { Db, Tx } from "./db/client.js"
-import { itinerary, subscription, user } from "./db/schema.js"
+import { itinerary, subscription, tripPass, tripPassOrder, user } from "./db/schema.js"
 import { mustConfirm } from "./confirm.js"
 import { ApiFailure } from "./http.js"
 import { count } from "./metrics.js"
-import { canPay, paidBy } from "./polar.js"
+import { canPay, orderById, paidBy, tripPassProduct, type PolarOrder } from "./polar.js"
+import { TRIP_PASS_DAYS } from "../shared/prices.js"
 import { lockUser } from "./session.js"
 import { countOf, countOne, inbox, scrambled, today, uncountOne } from "./usage.js"
 
@@ -67,26 +68,51 @@ const plansOn = () => !["", "off", "false", "no", "0"].includes((process.env.SKY
 /** Whether people can buy a plan here. */
 export const sellsPlans = () => plansOn() && canPay()
 
+/** Whether the Trip Pass is for sale. Hidden until Polar has the product. */
+export const sellsTripPass = () => sellsPlans() && tripPassProduct() !== ""
+
 /** How long a plan goes on after it should have been paid again, if Polar's message about that doesn't come. */
 const LATE_MS = 3 * 86_400_000
 
-type Has = { plan: Plan; endsAt: Date | null; renewsAt: Date | null; paid: boolean }
+type Has = { plan: Plan; endsAt: Date | null; renewsAt: Date | null; paid: boolean; passEndsAt: Date | null }
 
-/** Without a row, or once it has ended, someone is on Free. */
+const RANK: Record<Plan, number> = { free: 0, plus: 1, premium: 2 }
+
+/** The later of two ends. Null means it doesn't end. */
+function later(a: Date | null, b: Date | null) {
+  if (!a) return b
+  if (!b) return a
+  return a > b ? a : b
+}
+
+/**
+ * The highest of an active subscription and an unexpired Trip Pass. A pass is Plus. Without either, someone is on Free.
+ * Expiry is read here, in the same request, so a pass that has ended gives nothing.
+ */
 async function planOf(db: Db | Tx, userId: string): Promise<Has> {
+  const now = new Date()
   const [found] = await db
     .select({ plan: subscription.plan, endsAt: subscription.endsAt, renewsAt: subscription.renewsAt, polarId: subscription.polarId })
     .from(subscription)
     .where(
       and(
         eq(subscription.userId, userId),
-        or(isNull(subscription.endsAt), gt(subscription.endsAt, new Date())),
-        or(isNull(subscription.renewsAt), gt(subscription.renewsAt, new Date(Date.now() - LATE_MS))),
+        or(isNull(subscription.endsAt), gt(subscription.endsAt, now)),
+        or(isNull(subscription.renewsAt), gt(subscription.renewsAt, new Date(now.getTime() - LATE_MS))),
       ),
     )
-  if (!found) return { plan: "free", endsAt: null, renewsAt: null, paid: false }
-  const { polarId, ...rest } = found
-  return { ...rest, paid: polarId !== null }
+  const [pass] = await db
+    .select({ expiresAt: tripPass.expiresAt })
+    .from(tripPass)
+    .where(and(eq(tripPass.userId, userId), gt(tripPass.expiresAt, now)))
+  const subPlan: Plan = found?.plan ?? "free"
+  const plan: Plan = RANK[subPlan] >= RANK.plus || !pass ? subPlan : "plus"
+  if (!found && !pass) return { plan: "free", endsAt: null, renewsAt: null, paid: false, passEndsAt: null }
+  const paid = found?.polarId != null
+  const passEndsAt = pass?.expiresAt ?? null
+  // A subscription that renews has no end. A cancelled one lasts until the pass does, if that is later.
+  const endsAt = found ? (found.endsAt ? later(found.endsAt, passEndsAt) : null) : passEndsAt
+  return { plan, endsAt, renewsAt: found?.renewsAt ?? null, paid, passEndsAt }
 }
 
 /**
@@ -156,7 +182,7 @@ function skyCounter(who: Person, per: "once" | "day" | "month") {
 }
 
 async function rulesFor(db: Db | Tx, userId: string) {
-  if (!plansOn()) return { plan: null, endsAt: null, renewsAt: null, paid: false, ...BEFORE }
+  if (!plansOn()) return { plan: null, endsAt: null, renewsAt: null, paid: false, passEndsAt: null, ...BEFORE }
   const has = await planOf(db, userId)
   return { ...has, ...PLANS[has.plan] }
 }
@@ -167,12 +193,13 @@ const pays = (plan: Plan | null) => plan === "plus" || plan === "premium"
 /** What the app shows. It's worked out again for each request that needs it. */
 export async function accessOf(db: Db, who: Person): Promise<Access> {
   await catchUp(db, who.id)
-  const { plan, endsAt, renewsAt, paid, trips, people, maps, ratings, sky } = await rulesFor(db, who.id)
+  const { plan, endsAt, renewsAt, paid, passEndsAt, trips, people, maps, ratings, sky } = await rulesFor(db, who.id)
   return {
     plan,
     endsAt: endsAt?.toISOString() ?? null,
     renewsAt: renewsAt?.toISOString() ?? null,
     paid,
+    passEndsAt: passEndsAt?.toISOString() ?? null,
     trips,
     people,
     maps,
@@ -261,4 +288,73 @@ export async function spendQuestion(db: Db, who: Person, ip: string): Promise<{ 
     }
   }
   return { giveBack, plan }
+}
+
+const PASS_MS = TRIP_PASS_DAYS * 86_400_000
+
+const refunded = (order: PolarOrder) => order.status === "refunded" || order.status === "partially_refunded" || order.refunded_amount > 0
+
+/** A one-time paid order of the Trip Pass product, for this person. */
+function isTripPassOrder(order: PolarOrder, product: string) {
+  const id = order.product_id ?? order.product?.id
+  return id === product && !order.subscription_id && order.product?.is_recurring !== true && order.billing_reason === "purchase"
+}
+
+/** Rebuilds when the pass ends from the orders that weren't refunded. A later order starts when the one before it ends. */
+async function writePass(tx: Tx, userId: string) {
+  const rows = await tx
+    .select({ purchasedAt: tripPassOrder.purchasedAt })
+    .from(tripPassOrder)
+    .where(and(eq(tripPassOrder.userId, userId), isNull(tripPassOrder.refundedAt)))
+    .orderBy(asc(tripPassOrder.purchasedAt), asc(tripPassOrder.polarOrderId))
+  let expiresAt: Date | null = null
+  for (const row of rows) {
+    const start: Date = expiresAt && expiresAt > row.purchasedAt ? expiresAt : row.purchasedAt
+    expiresAt = new Date(start.getTime() + PASS_MS)
+  }
+  if (!expiresAt) await tx.delete(tripPass).where(eq(tripPass.userId, userId))
+  else await tx.insert(tripPass).values({ userId, expiresAt }).onConflictDoUpdate({ target: tripPass.userId, set: { expiresAt, updatedAt: new Date() } })
+}
+
+/**
+ * Grants or revokes a Trip Pass from Polar's own record of the order. The webhook only names the order: what was bought,
+ * whether it was paid, and whether it was refunded, are asked from Polar. The order id is unique, so a replay never
+ * extends the pass twice. Two at once wait for the user row, like `syncPlan`. A refund rebuilds the end from the orders
+ * that remain, so refunding an old one never shortens a later pass.
+ */
+export async function syncTripPass(db: Db, orderId: string) {
+  const product = tripPassProduct()
+  // Without the product, a new pass isn't granted. A refund of one already recorded still is.
+  if (!product) {
+    const [stored] = await db.select({ id: tripPassOrder.polarOrderId }).from(tripPassOrder).where(eq(tripPassOrder.polarOrderId, orderId))
+    if (!stored) return
+  }
+  const order = await orderById(orderId)
+  if (!order) return
+  const [stored] = await db.select().from(tripPassOrder).where(eq(tripPassOrder.polarOrderId, order.id))
+  if (!stored && !(product && isTripPassOrder(order, product))) return
+  const userId = stored?.userId ?? order.customer.external_id
+  if (!userId) return
+  const bought = stored?.purchasedAt ?? new Date(order.created_at)
+  if (Number.isNaN(bought.getTime())) return
+  await db.transaction(async (tx) => {
+    const [found] = await tx.select({ id: user.id }).from(user).where(eq(user.id, userId))
+    if (!found) return
+    await lockUser(tx, userId)
+    const [had] = await tx.select().from(tripPassOrder).where(eq(tripPassOrder.polarOrderId, order.id))
+    if (refunded(order)) {
+      if (!had) {
+        if (!(product && isTripPassOrder(order, product))) return
+        await tx.insert(tripPassOrder).values({ polarOrderId: order.id, userId, purchasedAt: bought, refundedAt: new Date() })
+        return
+      }
+      if (had.refundedAt) return
+      await tx.update(tripPassOrder).set({ refundedAt: new Date() }).where(eq(tripPassOrder.polarOrderId, order.id))
+      await writePass(tx, had.userId)
+      return
+    }
+    if (!product || !isTripPassOrder(order, product) || !order.paid || order.status !== "paid" || had) return
+    await tx.insert(tripPassOrder).values({ polarOrderId: order.id, userId, purchasedAt: bought })
+    await writePass(tx, userId)
+  })
 }

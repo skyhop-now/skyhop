@@ -49,10 +49,20 @@ export async function body<S extends z.ZodType>(c: Context, schema: S): Promise<
 /** Vercel's own header can't be made up by the person asking. */
 export const ipOf = (c: Context) => (c.req.header("x-vercel-forwarded-for") ?? c.req.header("x-forwarded-for") ?? "").split(",")[0].trim()
 
+/** Work that was started after an answer, and hasn't finished. Tests wait for it, so the next one doesn't see it. */
+const pending = new Set<Promise<unknown>>()
+
 /** Lets work finish after the answer is sent. Vercel would otherwise pause the function; elsewhere it just runs. */
 export function afterwards(work: Promise<unknown>) {
+  pending.add(work)
+  void work.finally(() => pending.delete(work))
   const vercel = (globalThis as Record<symbol, { get?: () => { waitUntil?: (work: Promise<unknown>) => void } | undefined } | undefined>)[
     Symbol.for("@vercel/request-context")
   ]
   vercel?.get?.()?.waitUntil?.(work)
+}
+
+/** Waits until that work has finished. Only tests need this: a request answers before it. */
+export async function finishedAfterwards() {
+  while (pending.size) await Promise.allSettled([...pending])
 }

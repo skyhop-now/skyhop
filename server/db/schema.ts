@@ -163,6 +163,38 @@ export const subscription = pgTable(
   (t) => [check("subscription_plan_check", sql`${t.plan} in ('plus', 'premium')`)],
 ).enableRLS()
 
+/**
+ * Plus for 30 days, from a one-time Polar order. One row for each person: a second pass moves `expires_at` forward.
+ * Read at request time, so it ends without a job. Only the Polar webhook writes here.
+ */
+export const tripPass = pgTable(
+  "trip_pass",
+  {
+    userId: text("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+    /** When Plus from the pass ends. */
+    expiresAt: at("expires_at").notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+).enableRLS()
+
+/**
+ * Each Polar order that bought a Trip Pass. The order id is the key, so a message that comes twice never extends the pass twice.
+ * A refund marks the row and never deletes it, so a replayed payment can't grant it again.
+ */
+export const tripPassOrder = pgTable(
+  "trip_pass_order",
+  {
+    polarOrderId: text("polar_order_id").primaryKey(),
+    userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    purchasedAt: at("purchased_at").notNull(),
+    /** Set when Polar refunded it. The pass then loses those 30 days. */
+    refundedAt: at("refunded_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("trip_pass_order_user_idx").on(t.userId)],
+).enableRLS()
+
 /** How often something was used in a period, for limits. In the database because each serverless instance has its own memory. */
 export const usage = pgTable(
   "usage",

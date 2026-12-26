@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react"
 import { ArrowRightIcon, CheckIcon, LoaderCircleIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
+import { PRICES, TRIP_PASS_DAYS } from "@shared/prices"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { errorText } from "@/lib/api"
+import { errorText, getConfig } from "@/lib/api"
 import { msg, t } from "@/lib/i18n"
 import { count } from "@/lib/metrics"
 import { cn } from "@/lib/utils"
@@ -14,12 +15,13 @@ import { Reveal } from "./parts"
 
 type Billing = "monthly" | "annual"
 
-/** In US dollars a month. A year costs ten months. */
+/** In US dollars. The amounts come from `PRICES`; Polar is what people are charged. */
 const PLANS = [
   {
     name: msg("Free"),
     text: msg("Try it out and plan a trip."),
-    price: 0,
+    month: 0,
+    year: 0,
     action: msg("Start For Free"),
     included: [
       { title: msg("Plan on the map"), text: msg("Sort places into days and get the best route, on OpenStreetMap.") },
@@ -32,7 +34,8 @@ const PLANS = [
     id: "plus" as const,
     name: msg("Plus"),
     text: msg("For your next trip, planned with AI."),
-    price: 39.99,
+    month: PRICES.plus.month,
+    year: PRICES.plus.year,
     action: msg("Get Plus"),
     recommended: true,
     included: [
@@ -47,7 +50,8 @@ const PLANS = [
     id: "premium" as const,
     name: msg("Premium"),
     text: msg("For people who are always planning."),
-    price: 59.99,
+    month: PRICES.premium.month,
+    year: PRICES.premium.year,
     action: msg("Get Premium"),
     included: [
       { title: msg("Everything in Plus"), text: msg("Google Maps, saving and Sky's 7-day trips.") },
@@ -85,20 +89,24 @@ function useSeen() {
   return ref
 }
 
-/** The three plans, by the month or by the year. */
+/** The three plans, by the month or by the year. A Trip Pass sits under them only when it can be bought. */
 export function Pricing({ className }: { className?: string }) {
   const seen = useSeen()
   const [billing, setBilling] = useState<Billing>("monthly")
-  const [opening, setOpening] = useState<Purchase["plan"] | null>(null)
+  const [opening, setOpening] = useState<string | null>(null)
+  const [tripPass, setTripPass] = useState(false)
   useEffect(() => {
     // Back from the payment page can show this one as it was left, still busy.
     const back = (e: PageTransitionEvent) => e.persisted && setOpening(null)
     addEventListener("pageshow", back)
     return () => removeEventListener("pageshow", back)
   }, [])
+  useEffect(() => {
+    void getConfig().then((c) => setTripPass(c.tripPass), () => {})
+  }, [])
   const choose = (wanted: Purchase) => {
     if (opening) return
-    setOpening(wanted.plan)
+    setOpening("pass" in wanted ? "trip" : wanted.plan)
     buy(wanted).catch((e: unknown) => {
       setOpening(null)
       toast.error(t("Couldn't open the payment page"), { id: "payment", description: errorText(e) })
@@ -126,6 +134,11 @@ export function Pricing({ className }: { className?: string }) {
           ))}
         </TabsContent>
       </Tabs>
+      {tripPass && (
+        <Reveal className="mt-5">
+          <TripPass opening={opening} onChoose={choose} />
+        </Reveal>
+      )}
       <p className="mt-5 text-xs text-muted-foreground">
         {t("Unlimited is for one person planning their own trips.")}{" "}
         <a href="/terms#fair-use" className="underline underline-offset-3 hover:text-foreground">
@@ -136,9 +149,9 @@ export function Pricing({ className }: { className?: string }) {
   )
 }
 
-type PlanProps = (typeof PLANS)[number] & { billing: Billing; /** The plan whose payment page is on its way. */ opening: Purchase["plan"] | null; onChoose: (wanted: Purchase) => void }
+type PlanProps = (typeof PLANS)[number] & { billing: Billing; /** The plan whose payment page is on its way. */ opening: string | null; onChoose: (wanted: Purchase) => void }
 
-function Plan({ id, name, text, price, action, recommended, included, billing, opening, onChoose }: PlanProps) {
+function Plan({ id, name, text, month, year, action, recommended, included, billing, opening, onChoose }: PlanProps) {
   const annual = billing === "annual"
   const wanted = id && ({ plan: id, every: annual ? "year" : "month" } as const)
   const busy = !!id && opening === id
@@ -151,6 +164,7 @@ function Plan({ id, name, text, price, action, recommended, included, billing, o
     onChoose(wanted)
   }
   const soft = recommended ? "text-white/85" : "text-muted-foreground"
+  const shown = annual ? Math.round((year * 100) / 12) / 100 : month
   return (
     <article
       className={cn(
@@ -164,11 +178,11 @@ function Plan({ id, name, text, price, action, recommended, included, billing, o
       </div>
       <p className={cn("mt-2 md:min-h-10", soft)}>{t(text)}</p>
       <p className="mt-6 flex flex-wrap items-baseline gap-x-1.5">
-        <span className="text-4xl font-semibold tracking-tighter tabular-nums lg:text-5xl">{dollars(annual ? Math.round((price * 1000) / 12) / 100 : price)}</span>
+        <span className="text-4xl font-semibold tracking-tighter tabular-nums lg:text-5xl">{dollars(shown)}</span>
         <span className={soft}>{t("/ month")}</span>
       </p>
       <p className={cn("mt-2 text-xs", soft)}>
-        {!price ? t("No card needed.") : annual ? t("{price} billed yearly", { price: dollars(price * 10) }) : t("{price} billed monthly", { price: dollars(price) })}
+        {!month ? t("No card needed.") : annual ? t("{price} billed yearly", { price: dollars(year) }) : t("{price} billed monthly", { price: dollars(month) })}
       </p>
       <Button
         size="lg"
@@ -197,6 +211,33 @@ function Plan({ id, name, text, price, action, recommended, included, billing, o
           })}
         </ul>
       </div>
+    </article>
+  )
+}
+
+function TripPass({ opening, onChoose }: { opening: string | null; onChoose: (wanted: Purchase) => void }) {
+  const wanted = { pass: "trip" } as const
+  const busy = opening === "trip"
+  const pick = (e: React.MouseEvent) => {
+    if (opening) return e.preventDefault()
+    count("picked a plan", { pass: "trip" })
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    onChoose(wanted)
+  }
+  return (
+    <article className="flex flex-col gap-4 rounded-3xl bg-card p-6 text-card-foreground ring-1 ring-foreground/10 sm:flex-row sm:items-center sm:justify-between lg:p-7">
+      <div>
+        <h3 className="text-2xl font-semibold tracking-tight">{t("Trip Pass")}</h3>
+        <p className="mt-2 text-muted-foreground">{t("Plus for {n} days, paid once. For one trip, without a subscription.", { n: TRIP_PASS_DAYS })}</p>
+        <p className="mt-4 flex flex-wrap items-baseline gap-x-1.5">
+          <span className="text-4xl font-semibold tracking-tighter tabular-nums">{dollars(PRICES.tripPass)}</span>
+          <span className="text-muted-foreground">{t("once")}</span>
+        </p>
+      </div>
+      <Button size="lg" variant="secondary" className="w-full rounded-full sm:w-auto" nativeButton={false} render={<a href={purchaseLink(wanted)} onClick={pick} aria-busy={busy} />}>
+        {t("Get Trip Pass")} {busy ? <LoaderCircleIcon role="status" aria-label={t("Opening the payment page…")} className="animate-spin" /> : <ArrowRightIcon />}
+      </Button>
     </article>
   )
 }

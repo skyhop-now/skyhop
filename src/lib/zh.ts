@@ -753,6 +753,7 @@ export const zh = {
   "Manage Subscription": "管理訂閱",
   "Payments aren't available right now. Try again in a few minutes.": "目前無法付款，請過幾分鐘再試一次。",
   "The plans aren't on sale yet.": "方案尚未開賣。",
+  "The Trip Pass isn't on sale.": "行程通行證尚未開賣。",
   "That's a lot of tries for one day. Try again tomorrow.": "今天嘗試太多次了，請明天再試。",
   "Free keeps one itinerary. Get Plus or Premium for more.": "免費方案可保留一個行程。升級到 Plus 或 Premium 就能有更多。",
   "Free keeps one itinerary, your oldest. Get Plus or Premium to change this one.": "免費方案只保留一個行程，也就是你最早建立的那個。升級到 Plus 或 Premium 才能修改這個行程。",
@@ -965,4 +966,9 @@ export const zh = {
   "On my way!": "馬上來！",
   "Demo": "示範",
   "Demo of SkyBuddies: making an invite code for a trip, sending it to a friend, and the friend joining the trip with it": "SkyBuddies 示範：為行程建立邀請碼、傳給朋友，朋友再用邀請碼加入行程",
+  "Trip Pass": "行程通行證",
+  "Plus for {n} days, paid once. For one trip, without a subscription.": "一次付費，即可使用 Plus {n} 天。適合單次旅行，不必訂閱。",
+  once: "一次",
+  "Get Trip Pass": "選擇行程通行證",
+  "Trip Pass until {date}": "行程通行證有效至 {date}",
 }

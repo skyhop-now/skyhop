@@ -8,15 +8,18 @@ import { thisIs } from "./metrics"
 export type Purchase = z.infer<typeof StartCheckout>
 
 const KEY = "skyhop:purchase"
+const tag = (wanted: Purchase) => ("pass" in wanted ? "trip-pass" : `${wanted.plan}-${wanted.every}`)
+
 /** Where a plan's button goes for someone who isn't logged in, or who opens it in a new tab. */
-export const purchaseLink = ({ plan, every }: Purchase) => `/login?plan=${plan}-${every}#signup`
+export const purchaseLink = (wanted: Purchase) => `/login?plan=${tag(wanted)}#signup`
 
 export function readPurchase(text: string | null): Purchase | null {
+  if (text === "trip-pass") return { pass: "trip" }
   const [, plan, every] = /^(plus|premium)-(month|year)$/.exec(text ?? "") ?? []
   return plan ? ({ plan, every } as Purchase) : null
 }
 /** Kept in this tab while they log in, which can lead past Google or Apple. */
-export const keepPurchase = (to: Purchase | null) => (to ? sessionStorage.setItem(KEY, `${to.plan}-${to.every}`) : sessionStorage.removeItem(KEY))
+export const keepPurchase = (to: Purchase | null) => (to ? sessionStorage.setItem(KEY, tag(to)) : sessionStorage.removeItem(KEY))
 
 export const keptPurchase = () => readPurchase(sessionStorage.getItem(KEY))
 
@@ -70,7 +73,7 @@ export async function planAfterPolar(before: Access): Promise<{ access: Access; 
   for (let i = 0; i < TRIES; i++) {
     const access = await checkPlan().catch(() => null)
     // Paying always ends in a plan. Managing one can also end it.
-    if (access && (!paid || access.paid)) return { access, isNew: access.plan !== before.plan || (paid && !before.paid) }
+    if (access && (!paid || access.paid || access.passEndsAt)) return { access, isNew: access.plan !== before.plan || (paid && !before.paid && !before.passEndsAt) }
     if (!paid) return null
     await new Promise((done) => setTimeout(done, 1500))
   }

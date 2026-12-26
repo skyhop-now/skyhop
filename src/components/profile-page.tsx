@@ -142,7 +142,7 @@ function YourPlan() {
   const access = useAccess()
   const [opening, setOpening] = useState(false)
   if (!access?.plan) return null
-  const { plan, endsAt, renewsAt, paid, sky } = access
+  const { plan, endsAt, renewsAt, paid, passEndsAt, sky } = access
   const day = (at: string) => new Date(at).toLocaleDateString(locale(), { dateStyle: "long" })
   const manage = async () => {
     setOpening(true)
@@ -160,6 +160,7 @@ function YourPlan() {
           <p className="font-medium">{t(PLAN_NAMES[plan])}</p>
           {endsAt && <p className="text-sm text-muted-foreground">{t("Until {date}", { date: day(endsAt) })}</p>}
           {renewsAt && <p className="text-sm text-muted-foreground">{t("Renews on {date}", { date: day(renewsAt) })}</p>}
+          {passEndsAt && passEndsAt !== endsAt && <p className="text-sm text-muted-foreground">{t("Trip Pass until {date}", { date: day(passEndsAt) })}</p>}
         </div>
         <div className="flex flex-wrap gap-1.5">
           {paid && (

@@ -17,14 +17,14 @@ Tables: [`server/db/schema.ts`](../server/db/schema.ts).
   - One more itinerary of their own than the plan keeps (1 on Free, 100 otherwise): 422 `limit_reached`. Those they joined don't count towards Free's one.
   - Inviting, making a code and `POST /invitations/find` need Plus or Premium: 402 `plan_required`. Joining is for every plan.
   - Joining a full itinerary, or one whose host's plan doesn't host: 422 `limit_reached`. Up to 5 people on a Plus host's, 10 on a Premium host's, the host and those invited included.
-- `access`, in `Me` and from `POST /payments/check`, is only for showing: `trips` (how many of their own they can have and change), `people` (in an itinerary they host; 0 means they can only join), `maps` (`google` or `open`), `ratings` (Google's ratings, photos and reviews), `sky` and `mustConfirm` (Sky waits for their email address). There's no `saves` any more.
+- `access`, in `Me` and from `POST /payments/check`, is only for showing: `trips` (how many of their own they can have and change), `people` (in an itinerary they host; 0 means they can only join), `maps` (`google` or `open`), `ratings` (Google's ratings, photos and reviews), `sky`, `mustConfirm` (Sky waits for their email address) and `passEndsAt` (when a Trip Pass ends, or null). There's no `saves` any more.
 - Every change inside an itinerary also moves its `updatedAt` forward.
 - Confirming an email address is Better Auth's: `GET /api/auth/verify-email?token=` answers 200, or 401 with `TOKEN_EXPIRED` or `INVALID_TOKEN`. `POST /api/auth/send-verification-email` is off and answers 404; `POST /me/confirmation` is ours. `user.must_confirm` is false for accounts from before this, which are never asked.
 
 | Method and path | Body | Answer | |
 | --- | --- | --- | --- |
 | `GET /health` | | `{ ok }` | Database reachable, and its tables made |
-| `GET /config` | | `Config` | Which sign-ins are set up, and whether visits are counted |
+| `GET /config` | | `Config` | Which sign-ins are set up, whether plans and a Trip Pass can be bought, and whether visits are counted |
 | `* /auth/*` | | | [Better Auth](https://better-auth.com): sign up, sign in, sign out, Google, Apple, password reset, delete account |
 | `GET /auth/mac/start`, `GET /auth/mac/finish`, `POST /auth/mac/exchange` | | | Google and Apple for the [Mac app](https://github.com/skyhop-now/skyhop-mac), through the browser: see `server/mac.ts` |
 | `GET /me` | | `Me` | |
@@ -36,10 +36,10 @@ Tables: [`server/db/schema.ts`](../server/db/schema.ts).
 | `GET /avatars/:version` | | the image | Someone else's uploaded picture. The address can't be guessed, and comes with the people in a trip, an invitation or a search by email |
 | `DELETE /me/avatar` | | 204 | |
 | `GET /fares?start&goal&start_time` | | `{ items }` | Train routes in Japan from NAVITIME, never stored. 20 a day per person. 503 without `NAVITIME_API_KEY` |
-| `POST /payments/checkout` | `StartCheckout` | `PageLink` | Polar's page to pay for a plan, or to change the one they pay for already. 503 until plans can be bought: `payments` in `GET /config` says so |
+| `POST /payments/checkout` | `StartCheckout` | `PageLink` | Polar's page to pay for a plan, or to change the one they pay for already. `{ pass: "trip" }` opens a one-time Trip Pass, only when `tripPass` in `GET /config` is true. 503 until plans can be bought: `payments` in `GET /config` says so |
 | `POST /payments/portal` | - | `PageLink` | Polar's page to change plan or card, or cancel |
 | `POST /payments/check` | - | `Access` | Asks Polar what they pay for now, for someone who just came back from it |
-| `POST /payments/webhook` | Polar's own | 202 | Only for Polar: the signature is checked, and who it's about is all that's used. No login |
+| `POST /payments/webhook` | Polar's own | 202 | Only for Polar: the signature is checked, and who it's about is all that's used. For a subscription, Polar is asked what they pay for. For a Trip Pass order, Polar is asked about that order: paid grants Plus for 30 days, a refund takes it back, and the same order never grants twice. No login |
 | `POST /chat` | `AskSky` | `SkyEvent`s, one JSON object per line | A question for Sky, the AI. Free: one, ever, and a whole trip of at most 3 days (`TRIP_DAYS_FREE`; `trip.wanted` then says how many were asked for). 403 `unconfirmed`, before anything is counted, for someone who doesn't pay and hasn't confirmed their email address, where emails can be sent. Plus: 100 a month. Premium: no limit. Everyone: at most 60 an hour and 200 a day. Only so much of a long trip, conversation or file is read, and PDFs up to about 100 pages. Before the plans start, 30 a day. It isn't counted if Sky fails before answering. Nothing is saved here: `edit`, `stop` and `hotels` say what to change, and the browser does it with the requests below. Sky can only change what was sent with its `id`, and a page that sends no ids, `categories` or `stay` never gets `edit` or `hotels`. One question may plan up to 4 rounds and look up hotels twice, and still counts once. A page that also sends `screen` can get a `use`: tools for the app itself (`SkyTool`), like the best route for a day or where to stay. With `next`, it sends the same question again with `went`: that token, `done` and the results. Such a leg isn't counted, and its token works once, for 5 minutes, for that person and question. At most 5 legs and 7 rounds in all, and 4 hotel searches in each leg. Without `GEMINI_API_KEY` and `MONID_API_KEY`, always the same sample, or 503 on Vercel |
 | `GET /site-photo?url` | | `{ image, description }` | What a hotel's own website shows in link previews. Only public addresses are visited. 1,000 a day per person, together with Yelp photos |
 | `GET /stays?lat&lng&in&out&…` | | `{ stays }` | Hotels with live prices from trivago, for Stays. At most 500 a day for each person and 10,000 for everyone |

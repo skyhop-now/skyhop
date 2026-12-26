@@ -38,7 +38,7 @@ describe("server", () => {
 
   test("GET /config", async () => {
     const config = await ok<Config>(browser(t).get("/config"))
-    expect(config).toEqual({ google: expect.any(Boolean), apple: expect.any(Boolean), passwordReset: expect.any(Boolean), macApp: true, payments: false, metrics: null })
+    expect(config).toEqual({ google: expect.any(Boolean), apple: expect.any(Boolean), passwordReset: expect.any(Boolean), macApp: true, payments: false, tripPass: false, metrics: null })
   })
 })
 
