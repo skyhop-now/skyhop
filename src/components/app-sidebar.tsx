@@ -10,6 +10,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { AdvancedMenu, type Itineraries } from "@/components/advanced-menu"
+import { InvitationsBanner } from "@/components/invitations-banner"
 import { ItinerarySwitcher } from "@/components/itinerary-switcher"
 import { ItineraryTitle } from "@/components/itinerary-title"
 import { Button } from "@/components/ui/button"
@@ -128,6 +129,7 @@ export function AppSidebar({
             <AdvancedMenu store={store} itineraries={itineraries} />
           </div>
         </div>
+        <InvitationsBanner onAccept={itineraries.onAccept} />
         <div className="flex items-center gap-1.5">
           <Tabs className="min-w-0 flex-1" value={view} onValueChange={(v) => onViewChange(v as View)}>
             <TabsList className="w-full pointer-coarse:h-10!">

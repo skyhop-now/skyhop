@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import { FIRST_CATEGORIES, Language, LIMITS, StayFilters, UpdateSettings } from "../../shared/api"
 import type { Access, Display, FullItinerary, ItinerarySummary, Settings, Trip, Whom } from "@shared/api"
 import type { z } from "zod"
-import { acceptInvitation, ApiRequestError, CONFIRMED_KEY, createItinerary as sendItinerary, errorText, getItineraries, getItinerary, getMe, getVersion, joinWithCode, makeCode, removePeople, sendInvitation, updateMe, updateSettings, uploadAvatar } from "./api"
+import { acceptInvitation, ApiRequestError, CONFIRMED_KEY, createItinerary as sendItinerary, errorText, getItineraries, getItinerary, getMe, getVersion, joinWithCode, lookAtCode, makeCode, removePeople, sendInvitation, updateMe, updateSettings, uploadAvatar } from "./api"
 import { applyChange, cleanItineraryName, downloadItinerary, newItinerary, toTrip, type Itinerary } from "./itinerary"
 import { chooseMaps, mapsFor } from "./google"
 import { defaultName, getLang, msg, setLang, t, type Lang } from "./i18n"
@@ -11,6 +11,7 @@ import { lookAgain } from "./presence"
 import { PLAN_NAMES, seePlans } from "./plans"
 import { goPay, planAfterPolar } from "./purchase"
 import { keepStarter, keptStarter, setWelcome, STARTERS } from "./starter"
+import { keptInvite, keepInvite, loginWithInvite, readInvite } from "./invite"
 import { count } from "./metrics"
 import { moveHeld, openOutbox, USER_KEY, type Change, type Entry, type Outbox } from "./sync"
 
@@ -98,7 +99,7 @@ export const isBlank = ({ name, categories, places, days, budget }: Omit<Trip, "
 
 // ---- Loading ----
 
-const leave = () => location.replace("/login")
+const leave = () => location.replace(loginWithInvite())
 /** For after leaving: the page is about to go, so nothing more should happen. */
 const never = () => new Promise<never>(() => {})
 
@@ -278,7 +279,45 @@ async function begin() {
     listed = await readList()
   }
   await (navigator.locks ? navigator.locks.request(`skyhop:start:${userId}`, prepare) : prepare())
-  await load(settings, access, undefined, listed)
+  const invited = await takeInvite()
+  if (invited) {
+    box.add({ method: "PATCH", path: "/me/settings", body: { currentItineraryId: invited } })
+    listed = await readList()
+  }
+  await load(settings, access, invited ?? undefined, listed)
+}
+
+/** Joins the trip from an invite link, once they're logged in. Null when there was none, or it couldn't be used. */
+async function takeInvite() {
+  const code = keptInvite() ?? readInvite(new URLSearchParams(location.search).get("invite"))
+  if (!code) return null
+  keepInvite(code)
+  try {
+    const invite = await lookAtCode(code)
+    await joinWithCode(code)
+    keepInvite(null)
+    dropInviteFromPage()
+    toast.success(t("Joined “{name}”", { name: invite.name ?? t("My itinerary") }))
+    return invite.id
+  } catch (e) {
+    if (e instanceof ApiRequestError && e.status === 0) return null // still kept, tried again next time
+    if (e instanceof ApiRequestError && e.status === 429) {
+      toast.error(t("Couldn't join the itinerary"), { description: t("Too many invite lookups right now. You can still continue, and we'll try the invite again afterwards.") })
+      return null
+    }
+    keepInvite(null)
+    dropInviteFromPage()
+    toast.error(t("Couldn't join the itinerary"), { description: errorText(e) })
+    return null
+  }
+}
+
+function dropInviteFromPage() {
+  const params = new URLSearchParams(location.search)
+  if (!params.has("invite")) return
+  params.delete("invite")
+  const next = `${location.pathname}${params.size ? `?${params}` : ""}${location.hash}`
+  history.replaceState(history.state, "", next)
 }
 
 /** Opens the trip to the place they picked on the landing page: a new one, or the one they already got for it. */

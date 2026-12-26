@@ -15,6 +15,17 @@ export const requireUser = createMiddleware<Env>(async (c, next) => {
   for (const cookie of headers.getSetCookie()) c.res.headers.append("Set-Cookie", cookie)
 })
 
+/** Sets `c.var.user` when a session is there, and goes on either way. For looking at an invite before signing up. */
+export const optionalUser = createMiddleware<Env>(async (c, next) => {
+  const { headers, response } = await c.var.auth.api.getSession({ headers: c.req.raw.headers, returnHeaders: true })
+  if (response) {
+    const { id, name, email, image } = response.user
+    c.set("user", { id, name, email, image: image ?? null })
+  }
+  await next()
+  if (response) for (const cookie of headers.getSetCookie()) c.res.headers.append("Set-Cookie", cookie)
+})
+
 /**
  * Makes someone's changes to their itineraries wait for each other, so limits hold and the open one is always one
  * that's left. Take it before any other lock: always in the same order, two changes can't block each other for good.

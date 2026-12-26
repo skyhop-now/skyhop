@@ -546,6 +546,8 @@ export type MemberList = { people: Member[] }
 export type FoundPerson = { person: Person | null }
 /** What someone sees of an itinerary before they join it. The host is the first of `people`. */
 export type Invitation = { id: string; name: string | null; people: Person[]; dayCount: number; categories: { id: string; name: string; placeCount: number }[] }
+/** What a code is for. `invitation` is null when it isn't right or has ended, so a miss looks like a hit. */
+export type LookedUp = { invitation: Invitation | null }
 export type JoinCode = { code: string; endsAt: string }
 export type InvitationList = { invitations: Invitation[] }
 /** Which ways of signing in are set up on this server. */
@@ -553,7 +555,7 @@ export type Config = { google: boolean; apple: boolean; passwordReset: boolean; 
 /** A page at Polar to go to. */
 export type PageLink = { url: string }
 
-export type ErrorCode = "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "too_large" | "limit_reached" | "plan_required" | "unconfirmed" | "unavailable" | "internal"
+export type ErrorCode = "bad_request" | "unauthorized" | "forbidden" | "not_found" | "conflict" | "too_large" | "limit_reached" | "too_many" | "plan_required" | "unconfirmed" | "unavailable" | "internal"
 export type ApiError = { error: { code: ErrorCode; message: string } }
 
 export const FIRST_CATEGORIES: Category[] = [

@@ -121,6 +121,7 @@ const CODES: Record<number, ErrorCode> = {
   409: "conflict",
   413: "too_large",
   422: "limit_reached",
+  429: "too_many",
   503: "unavailable",
 }
 

@@ -2,6 +2,7 @@ import type { Access, StartCheckout } from "@shared/api"
 import type { z } from "zod"
 import { ApiRequestError, checkPlan, getConfig, getMe, startCheckout } from "./api"
 import { thisIs } from "./metrics"
+import { keptInvite } from "./invite"
 
 // Someone who picks a plan on the landing page goes straight to Polar's payment page, or logs in first. They come back to the planner.
 
@@ -55,7 +56,8 @@ export async function enterApp() {
   if (wanted) history.replaceState(history.state, "", location.pathname + location.hash)
   // The planner tries once more, and says so if it can't.
   await goPay().catch(() => keepPurchase(wanted))
-  location.replace("/app")
+  const invite = keptInvite()
+  location.replace(invite ? `/app?invite=${invite}` : "/app")
 }
 
 const TRIES = 8

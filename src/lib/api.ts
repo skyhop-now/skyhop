@@ -1,4 +1,4 @@
-import type { Access, ApiError, Config, CreateItinerary, ErrorCode, FoundPerson, FullItinerary, Invitation, InvitationList, ItineraryList, ItineraryVersion, JoinCode, LiveTicket, Me, MemberList, PageLink, StartCheckout, UpdateMe, UpdateSettings, Whom } from "@shared/api"
+import type { Access, ApiError, Config, CreateItinerary, ErrorCode, FoundPerson, FullItinerary, InvitationList, ItineraryList, ItineraryVersion, JoinCode, LiveTicket, LookedUp, Me, MemberList, PageLink, StartCheckout, UpdateMe, UpdateSettings, Whom } from "@shared/api"
 import type { z } from "zod"
 import { getLang, msg, t, tr, type Message } from "./i18n"
 
@@ -23,6 +23,7 @@ const BY_CODE: Record<ErrorCode, Message> = {
   conflict: "It was changed somewhere else.",
   too_large: "That's too big to save.",
   limit_reached: "There's no room for more.",
+  too_many: "Too many tries just now. Try again in a minute.",
   plan_required: "You need Plus or Premium for this.",
   unconfirmed: "Confirm your email address to ask Sky.",
   unavailable: "SkyHop isn't answering. Try again in a minute.",
@@ -106,7 +107,11 @@ export const findPerson = (whom: Whom) => request<FoundPerson>("POST", "/invitat
 export const sendInvitation = (itineraryId: string, whom: Whom) => request("POST", "/invitations", { itineraryId, ...whom })
 /** The open code for an itinerary, or a new one. */
 export const makeCode = (itineraryId: string) => request<JoinCode>("POST", "/invitations/code", { itineraryId })
-export const lookAtCode = (code: string) => request<Invitation>("POST", "/invitations/code/look", { code })
+export async function lookAtCode(code: string) {
+  const { invitation } = await request<LookedUp>("POST", "/invitations/code/look", { code })
+  if (!invitation) throw new ApiRequestError(404, "not_found", msg("This invite has expired or was taken back."))
+  return invitation
+}
 export const joinWithCode = (code: string) => request("POST", "/invitations/code/join", { code })
 export const declineInvitation = (id: string) => request("DELETE", `/invitations/${id}`)
 export const acceptInvitation = (id: string) => request("POST", `/invitations/${id}/accept`)

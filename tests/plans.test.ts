@@ -175,7 +175,7 @@ describe("planning together", () => {
     const code = await codeFor(host, id)
     await gone(invite(host, id, invited))
     await gone(accept(invited, id))
-    expect(await ok<{ id: string }>(coded.post("/invitations/code/look", { code }))).toMatchObject({ id })
+    expect(await ok<{ invitation: { id: string } }>(coded.post("/invitations/code/look", { code }))).toMatchObject({ invitation: { id } })
     await gone(join(coded, code))
     for (const guest of [invited, coded]) {
       expect((await getMe(guest)).access.plan).toBe("free")

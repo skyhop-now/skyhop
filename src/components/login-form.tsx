@@ -9,6 +9,7 @@ import { authClient, failureOf, failureText, MAX_PASSWORD, MIN_PASSWORD, type Au
 import { cn } from "@/lib/utils"
 import type { Config } from "@shared/api"
 import { t } from "@/lib/i18n"
+import { keptInvite } from "@/lib/invite"
 
 const TEXT = {
   login: {
@@ -136,6 +137,7 @@ export function LoginForm({
   notice,
   problem,
   onContinue,
+  invited,
 }: {
   mode: "login" | "signup"
   /** Null until it's loaded. */
@@ -147,9 +149,15 @@ export function LoginForm({
   /** What went wrong at Google or Apple. */
   problem?: string
   onContinue: () => void
+  /** Signing up or in to join a trip from an invite link. */
+  invited?: boolean
 }) {
   const id = useId()
-  const text = TEXT[mode]
+  const text = invited
+    ? mode === "signup"
+      ? { ...TEXT.signup, title: "Join This Trip" as const, intro: "Create an account to open the itinerary you were invited to." as const }
+      : { ...TEXT.login, title: "Join This Trip" as const, intro: "Log in to open the itinerary you were invited to." as const }
+    : TEXT[mode]
   const signup = mode === "signup"
   const [name, setName] = useState("")
   const [password, setPassword] = useState("")
@@ -182,7 +190,10 @@ export function LoginForm({
     const known = config ?? (await getConfig().catch(() => null))
     if (known && !known[provider]) return setSocial({ error: t("{name} sign-in isn't set up yet.", { name: title }) })
     // When it works, Better Auth sends the browser to Google or Apple.
-    const failure = await failureOf(authClient.signIn.social({ provider, callbackURL: "/app", errorCallbackURL: "/login" }))
+    const invite = keptInvite()
+    const back = invite ? `/login?invite=${invite}` : "/app"
+    const failed = invite ? `/login?invite=${invite}` : "/login"
+    const failure = await failureOf(authClient.signIn.social({ provider, callbackURL: back, errorCallbackURL: failed }))
     if (failure) setSocial({ error: failure === "PROVIDER_NOT_FOUND" ? t("{name} sign-in isn't set up yet.", { name: title }) : failureText(failure) })
   }
 
