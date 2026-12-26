@@ -59,7 +59,7 @@ for everyone to see, so a secret must never have that prefix.
 | `npm run build` | Types, then the production build into `dist/` |
 | `npm run db:generate` | Writes a migration after `server/db/schema.ts` changed |
 
-Before every push, `npm test`, `npm run lint` and `npm run build` should pass. There's no CI that does it for you.
+Before every push, `npm test`, `npm run lint` and `npm run build` should pass. GitHub Actions runs the same checks on every pull request to `main` and on every push to `main`: typecheck, lint, the full test suite against Postgres 17 (`TEST_DATABASE_URL`), the production build, and a check that `drizzle-kit generate` writes nothing new.
 
 Only one dev server can use `.data/` at a time. For a second one: `SKYHOP_DATA_DIR=/tmp/skyhop-two npm run dev -- --port 5174`.
 
@@ -123,6 +123,7 @@ The person who made a trip is its **host** (`itinerary.user_id`). The host invit
 - Invitations are looked for every 2.5 seconds, by the same loop as a trip's changes (`keepUp` in `src/lib/live.ts`): every 15 seconds after 5 minutes without anyone touching the page, every 30 when they're pushed, and not in the background. That's up to 24 more small requests a minute for everyone who has the planner open, on every plan, which Vercel counts.
 - While a shared trip is open and in view, the app says so every 15 seconds (`src/lib/presence.ts`, the `presence` table). That gives the green dots on the avatars.
 - A trip can also have one join code (`join_code`), made by the server with a secure random generator. It lasts 24 hours and works for everyone who has it. Wrong codes are counted per person and per network, before they're checked: never add a way to try a code around `tripWith`.
+- Joining, by accepting or with a code, locks the host's user row, then the trip, then the joiner if that's someone else: the same order as `changing()` and `syncPlan`. Capacity and whether the trip can be changed are checked after those locks, so a plan that ends at the same moment can't let someone in.
 
 ### Sky
 
