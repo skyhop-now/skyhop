@@ -1,0 +1,178 @@
+# Checks every pull request to main, and main itself after a merge.
+# Dummy env values only: nothing here may call a real Polar, Gemini, Google, Resend or other API.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # CLAUDE.md: Node 22.18 or newer. There is no engines field or .nvmrc.
+  NODE_VERSION: "22.18"
+  BETTER_AUTH_SECRET: ci-dummy-secret-not-real
+  BETTER_AUTH_URL: http://localhost
+  POLAR_ENVIRONMENT: sandbox
+  # Left empty on purpose. Dummy Polar tokens make deleting an account call Polar.
+  # Dummy Gemini and Monid keys would make Sky call those APIs.
+  # Dummy Google and Resend keys would change GET /config, which tests expect to stay off.
+  POLAR_ACCESS_TOKEN: ""
+  POLAR_WEBHOOK_SECRET: ""
+  GEMINI_API_KEY: ""
+  MONID_API_KEY: ""
+  GOOGLE_CLIENT_ID: ""
+  GOOGLE_CLIENT_SECRET: ""
+  RESEND_API_KEY: ""
+  EMAIL_FROM: ""
+  VITE_GOOGLE_MAPS_API_KEY: ""
+  VITE_GEOAPIFY_API_KEY: ""
+  SKYHOP_PLANS: ""
+  SKYHOP_POSTHOG_KEY: ""
+  SKYHOP_SUPABASE_URL: ""
+  SKYHOP_SUPABASE_KEY: ""
+
+jobs:
+  typecheck:
+    name: typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npx tsc -b
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Supabase's current default is Postgres 17.
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # Tests make their own databases and run the committed migrations on each one.
+      TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: Apply migrations on Postgres
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+        run: |
+          set -euo pipefail
+          test -f server/db/migrations/0012_confirm-email.sql
+          npm run db:migrate
+          node --input-type=module -e '
+            import pg from "pg"
+            const client = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl: false })
+            await client.connect()
+            const col = await client.query("select 1 from information_schema.columns where table_schema = '\''public'\'' and table_name = '\''user'\'' and column_name = '\''must_confirm'\''")
+            if (col.rowCount !== 1) {
+              console.error("migration 0012_confirm-email did not add user.must_confirm")
+              process.exit(1)
+            }
+            const applied = await client.query("select count(*)::int as n from drizzle.__drizzle_migrations")
+            console.log("Migrations applied:", applied.rows[0].n)
+            if (applied.rows[0].n < 13) {
+              console.error("Expected every committed migration, including 0012_confirm-email")
+              process.exit(1)
+            }
+            console.log("user.must_confirm is present after 0012_confirm-email")
+            await client.end()
+          '
+      - name: Run tests
+        run: |
+          set -euo pipefail
+          npm test -- --reporter=verbose | tee /tmp/test-output.txt
+          # Vitest colours the log on GitHub Actions, so strip the codes before counting.
+          plain=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/test-output.txt)
+          ran=$(printf '%s\n' "$plain" | grep -c "✓ tests/postgres.test.ts > on real Postgres" || true)
+          skipped=$(printf '%s\n' "$plain" | grep -cE "↓ tests/postgres.test.ts > on real Postgres|tests/postgres.test.ts > on real Postgres.*skipped" || true)
+          plans=$(printf '%s\n' "$plain" | grep -c "✓ tests/plans.test.ts" || true)
+          confirm=$(printf '%s\n' "$plain" | grep -c "✓ tests/confirm.test.ts" || true)
+          skipped_plans=$(printf '%s\n' "$plain" | grep -cE "↓ tests/(plans|confirm|maps)\.test\.ts" || true)
+          echo "Postgres-only tests passed: $ran"
+          echo "Postgres-only tests skipped: $skipped"
+          echo "Plan tests passed: $plans"
+          echo "Confirm-email tests passed: $confirm"
+          if [ "$ran" -lt 12 ] || [ "$skipped" -ne 0 ]; then
+            echo "Postgres-only tests did not all run. TEST_DATABASE_URL must be set so that suite is not skipped."
+            exit 1
+          fi
+          if [ "$plans" -lt 34 ] || [ "$confirm" -lt 13 ] || [ "$skipped_plans" -ne 0 ]; then
+            echo "Plan tests from main did not all run."
+            exit 1
+          fi
+
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+  migration-drift:
+    name: migration-drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: Fail if the schema has no matching migration
+        run: |
+          set -euo pipefail
+          test -f server/db/migrations/0012_confirm-email.sql
+          npx drizzle-kit generate
+          if [ -n "$(git status --porcelain -- server/db/migrations)" ]; then
+            echo "server/db/schema.ts changed without a committed migration. Run npm run db:generate and commit what it writes."
+            git status --porcelain -- server/db/migrations
+            git diff -- server/db/migrations
+            exit 1
+          fi
+          git diff --exit-code
