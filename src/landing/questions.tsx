@@ -17,9 +17,9 @@ const watchWide = (changed: () => void) => {
 
 const QUESTIONS = [
   { ask: msg("Do I have to pay today?"), answer: msg("No. You can start for free, without a card. Plus and Premium are paid plans.") },
-  { ask: msg("What can I do for free?"), answer: msg("Plan a trip on the map and try Sky, the AI, once. To save your trip or plan it with others, you need Plus or Premium.") },
+  { ask: msg("What can I do for free?"), answer: msg("Plan a trip on the map, save it, join a friend's trip, and try Sky, the AI, once. For more trips, Google Maps, more of Sky, or to invite others to your trip, you need Plus or Premium.") },
   { ask: msg("What is Sky?"), answer: msg("Sky is the AI in SkyHop. Tell it what you're after, and it looks through TikTok, Instagram and YouTube for places people recommend. Then it pins them on your map, with a link to each post.") },
-  { ask: msg("What's the difference between Plus and Premium?"), answer: msg("Both save your trips. Plus has a limit on how much you can ask Sky, and Premium has no limits.") },
+  { ask: msg("What's the difference between Plus and Premium?"), answer: msg("Plus gives you 100 questions for Sky a month and trips for 5 people. Premium has no set number of questions, trips for 10 people, and changes that show at once for everyone in your trip.") },
   { ask: msg("What happens when I reach the limit on Plus?"), answer: msg("Sky takes a break until your limit resets. Your trip stays saved, and you can keep planning on the map.") },
   { ask: msg("How does annual billing work?"), answer: msg("You pay once a year, for the price of ten months instead of twelve.") },
   { ask: msg("How do I cancel?"), answer: msg("Open your profile and press Manage Subscription. You keep your plan until the end of the time you paid for.") },

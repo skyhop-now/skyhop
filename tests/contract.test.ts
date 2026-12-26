@@ -57,6 +57,7 @@ const outside: Call[] = [
   ["GET", "/me"],
   ["PATCH", "/me", { name: "Taken" }],
   ["PATCH", "/me/settings", { sidebarWidth: 300 }],
+  ["POST", "/me/confirmation"],
   ["PUT", "/me/avatar", PNG],
   ["GET", "/me/avatar"],
   ["DELETE", "/me/avatar"],

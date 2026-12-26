@@ -16,7 +16,7 @@ import { changeUser, useUser } from "@/hooks/use-user"
 import { ApiRequestError, deleteAvatar, errorText, openPortal, updateMe, uploadAvatar } from "@/lib/api"
 import { authClient, failureOf, failureText } from "@/lib/auth-client"
 import { avatarImage } from "@/lib/avatar-image"
-import { useGoogle } from "@/lib/google"
+import { usesGoogle } from "@/lib/google"
 import { locale, t, tr, useLang } from "@/lib/i18n"
 import { chooseLang, useAccess } from "@/lib/library"
 import { chooseMetrics, nobody, useMetrics } from "@/lib/metrics"
@@ -25,7 +25,7 @@ import { leaveTo } from "@/lib/purchase"
 import { setLook, useLook, useSystemStill } from "@/lib/look"
 import { closeProfile, focusOpener } from "@/lib/page"
 import { forgetChats } from "@/lib/sky-chat"
-import { flushAndClear, forgetHeld, USER_KEY } from "@/lib/sync"
+import { flushAndClear, USER_KEY } from "@/lib/sync"
 import { cn } from "@/lib/utils"
 import type { User } from "@shared/api"
 
@@ -86,7 +86,7 @@ export function ProfilePage() {
               onChange={(next) => {
                 chooseLang(next)
                 // Google Maps can only be loaded in one language per visit.
-                if (useGoogle) location.reload()
+                if (usesGoogle()) location.reload()
               }}
             />
           </Row>
@@ -178,7 +178,10 @@ function YourPlan() {
         <span className="text-sm text-muted-foreground">{!sky ? t("Unlimited") : sky.per === "once" ? t("{n} of {max} left", { n: sky.left, max: sky.max }) : t("{n} of {max} left this month", { n: sky.left, max: sky.max })}</span>
       </Row>
       <Row title={t("Saving Trips")}>
-        <span className="text-sm text-muted-foreground">{t(access.saves ? "Included" : "Not included")}</span>
+        <span className="text-sm text-muted-foreground">{access.trips === 1 ? t("1 itinerary") : t("Included")}</span>
+      </Row>
+      <Row title={t("Planning Together")}>
+        <span className="text-sm text-muted-foreground">{access.people > 0 ? t("Up to {n} people", { n: access.people }) : t("As a guest")}</span>
       </Row>
     </Section>
   )
@@ -414,7 +417,6 @@ function Leaving({ user }: { user: User | null }) {
     // Changes still waiting to be sent have nowhere to go now.
     for (const key of Object.keys(localStorage)) if (key === USER_KEY || key.startsWith(`skyhop:outbox:${user?.id}:`)) localStorage.removeItem(key)
     nobody()
-    forgetHeld()
     forgetChats()
     location.replace("/")
   }

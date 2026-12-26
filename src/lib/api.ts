@@ -24,6 +24,7 @@ const BY_CODE: Record<ErrorCode, Message> = {
   too_large: "That's too big to save.",
   limit_reached: "There's no room for more.",
   plan_required: "You need Plus or Premium for this.",
+  unconfirmed: "Confirm your email address to ask Sky.",
   unavailable: "SkyHop isn't answering. Try again in a minute.",
   internal: "Something went wrong on our side. Try again.",
 }
@@ -85,6 +86,11 @@ export const startCheckout = (body: z.input<typeof StartCheckout>) => request<Pa
 export const openPortal = () => request<PageLink>("POST", "/payments/portal")
 /** Asks Polar what they pay for now, without waiting for its message to the server. */
 export const checkPlan = () => request<Access>("POST", "/payments/check")
+
+/** Sends the email to confirm their address again. */
+export const sendConfirmation = () => request("POST", "/me/confirmation")
+/** Written when the link in that email worked, so that a planner open in another tab finds out. */
+export const CONFIRMED_KEY = "skyhop:confirmed"
 
 export const getMe = () => request<Me>("GET", "/me")
 export const updateMe = (patch: z.input<typeof UpdateMe>) => request<Me>("PATCH", "/me", patch)

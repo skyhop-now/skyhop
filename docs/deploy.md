@@ -98,18 +98,26 @@ Needs the [Apple Developer Program](https://developer.apple.com/programs/), $99 
 
 Apple doesn't work on `localhost`.
 
-## 6. Password reset emails
+## 6. Password reset and confirmation emails
 
 Without this, someone who forgets their password can't get back in. It needs a domain you own: a `vercel.app` address can't send email.
 
 1. In [Resend](https://resend.com), add your domain under **Domains** and make an API key.
 2. Add `RESEND_API_KEY`, and `EMAIL_FROM` such as `SkyHop <hello@skyhop.now>`, to Vercel. Then redeploy.
 
+The same two settings also turn on confirming an email address: whoever signs up gets a link, and Sky waits for it from people who don't pay.
+Without them nobody is asked. Accounts from before this are never asked, nor are those with Google or Apple, or with Plus or Premium.
+
+- At most 200 confirmation emails go out a day (`PER_DAY` in `server/confirm.ts`). Resend's free plan sends about 100 a day, resets included:
+  lower the number or get a bigger plan, or a busy day leaves no room for reset emails.
+- If these emails land in spam, new people can't use their free question for Sky. Check the domain's records in Resend.
+
 ## Check it
 
 - [ ] <https://skyhop.now/api/health> shows `{"ok":true}`. An error means the database can't be reached or its tables weren't made
 - [ ] <https://skyhop.now/api/config> shows `true` for each way of logging in you set up
 - [ ] Sign up with an email, add a place, and rename the itinerary by clicking its name
+- [ ] If you set up emails: the one to confirm the address arrives, and Sky answers once its link is opened
 - [ ] Reload: it's all still there. Log in on your phone: it's there too
 - [ ] Log out and back in, then try Google and Apple if you set them up
 - [ ] Add a profile picture
@@ -176,8 +184,15 @@ still work with the new tables: add first, and remove in a later deployment.
 
 ## Plans: Free, Plus and Premium
 
-What each plan allows is in `server/plans.ts`. **Leave this off until people can pay**: from the moment it's on, everyone without a plan is on Free, and can't save.
-Trips they saved before stay: they can open and delete them, but not change them.
+What each plan allows is in `server/plans.ts`. **Leave this off until people can pay**: from the moment it's on, everyone without a plan is on Free,
+which keeps one trip, can't invite anyone, and gets OpenStreetMap instead of Google Maps.
+Trips they saved before stay: they can open and delete all of them, but only change the oldest.
+
+Two things outside the code decide what Free costs and how well it works:
+
+- **The Google Maps key is in the page for everyone**, also on Free, where only Sky uses it. In Google Cloud, restrict it to the site's address
+  and to **Maps JavaScript API** and **Places API (New)**, and set a daily quota for each. The quota is what limits the bill: nothing on the server counts these lookups.
+- **Search on Free is OpenStreetMap's.** Set `VITE_GEOAPIFY_API_KEY` ([guide](guide.md)), as the services without a key turn hosted sites away. Its free plan's credits are shared by everyone.
 
 1. Give yourself and anyone else who should keep saving a plan. In Supabase, open the **SQL Editor** and run this with the account's address:
 
@@ -188,7 +203,7 @@ Trips they saved before stay: they can open and delete them, but not change them
    ```
 
    For a plan that ends, also set `ends_at`. To take one away: `delete from subscription where user_id = (select id from "user" where email = '...');`
-   First check that the address is really theirs, since signing up doesn't confirm it.
+   First check that the address is really theirs: accounts from before email confirmation never proved it, and newer ones only once `email_verified` is true.
 2. Set up payments, below.
 3. In Vercel, set `SKYHOP_PLANS` to `on` for **Production**, and redeploy. To turn it off again, set it to `off` and redeploy.
 

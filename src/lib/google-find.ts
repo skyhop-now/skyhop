@@ -1,7 +1,8 @@
 import { distanceKm, isCalled, plain, type Named } from "./geo"
+import { loadGoogle, showsRatings } from "./google"
 import { keepPhotos, placesLibrary } from "./google-photos"
 import { msg, searchLanguage } from "./i18n"
-import { keepRating, RATING_FIELDS } from "./ratings"
+import { keepRating, ratingFields } from "./ratings"
 import type { Candidate } from "./types"
 
 /** Looks alike in Latin letters: "Jouroku" and "Joroku" are the same name written down differently. */
@@ -77,6 +78,9 @@ async function translate(candidate: Candidate): Promise<Candidate> {
   }
 }
 
+/** What's asked about a place. Its photos and ratings only on a plan that shows them: ratings make the lookup dearer. */
+export const detailFields = () => ["displayName", "formattedAddress", "location", ...(showsRatings() ? ["photos"] : []), ...ratingFields()]
+
 /** How many of Google's results to look at. The right one is sometimes second, after a more famous place with a similar name. */
 const RESULTS = 3
 
@@ -94,6 +98,9 @@ export async function findOnGoogle(
   /** Looks in the wider region. For a place someone asks for by name, which may be somewhere else than Sky thought. */
   wider = false,
 ): Promise<Named | null> {
+  // Sky's places are found here on every plan, also one whose map is OpenStreetMap's.
+  await loadGoogle(searchLanguage())
+  signal.throwIfAborted()
   const { Place } = await placesLibrary(signal)
   const radiusKm = wider ? WIDER_KM : area.radiusKm
   // Google answers with the name in the language it's asked in, so that's the one to compare.
@@ -112,7 +119,7 @@ export async function findOnGoogle(
   for (const [rank, { id }] of places.entries()) {
     signal.throwIfAborted()
     const place = new Place({ id, requestedLanguage: language })
-    await place.fetchFields({ fields: ["displayName", "formattedAddress", "location", "photos", ...RATING_FIELDS] })
+    await place.fetchFields({ fields: detailFields() })
     signal.throwIfAborted()
     const at = place.location && { lat: place.location.lat(), lng: place.location.lng() }
     if (!at || distanceKm(at, area) > radiusKm) continue
@@ -120,7 +127,7 @@ export async function findOnGoogle(
     const fits = rank > 0 ? isNamed(onMap, names) : isLikelyNamed(onMap, names) || (language !== "en" && isLikelyNamed(await englishName(id), [spot.name]))
     if (!fits) continue
     signal.throwIfAborted()
-    keepPhotos(place)
+    if (showsRatings()) keepPhotos(place)
     keepRating(place)
     const candidate = { name: spot.name, address: place.formattedAddress ?? (wider ? "" : area.name), ...at, googlePlaceId: id }
     return {
@@ -134,7 +141,7 @@ export async function findOnGoogle(
 /** A place someone clicked on Google's map, in the language they read. */
 export async function placeOnGoogle(id: string): Promise<Candidate> {
   const { Place } = await placesLibrary(AbortSignal.timeout(10_000))
-  const { place } = await new Place({ id, requestedLanguage: searchLanguage() }).fetchFields({ fields: ["displayName", "formattedAddress", "location", "photos", ...RATING_FIELDS] })
+  const { place } = await new Place({ id, requestedLanguage: searchLanguage() }).fetchFields({ fields: detailFields() })
   keepPhotos(place)
   keepRating(place)
   if (!place.location || !place.displayName) throw new Error(msg("Google didn't return a location for this place"))

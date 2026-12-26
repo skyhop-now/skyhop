@@ -29,7 +29,7 @@ import type { Building } from "@/lib/sky-trip"
 import type { TravelStore } from "@/lib/store"
 import type { Category, Day } from "@/lib/types"
 import { t } from "@/lib/i18n"
-import { useAccess } from "@/lib/library"
+import { isGuest, isReadOnly } from "@/lib/library"
 import { seePlans } from "@/lib/plans"
 
 export type View = "places" | "days" | "stay"
@@ -85,7 +85,6 @@ export function AppSidebar({
   building: Building | null
 }) {
   const { categories, places, days } = store
-  const access = useAccess()
   // On phones the sidebar covers the map, so step aside once there's something to see there.
   const { isMobile, setOpenMobile, setOpen } = useSidebar()
   // Sky is putting something in it, which is nice to see. On a phone it would cover the chat.
@@ -113,10 +112,8 @@ export function AppSidebar({
     <Sidebar>
       <SidebarHeader className="@container gap-3 p-3">
         <div className="flex items-center gap-2 text-lg font-semibold tracking-tight">
-          {/* On Free a trip only lasts as long as this page, so that stays open. */}
           <a
             href="/"
-            target={access?.saves === false ? "_blank" : undefined}
             aria-label={t("SkyHop home page")}
             title={t("SkyHop home page")}
             draggable={false}
@@ -218,12 +215,16 @@ export function AppSidebar({
       </SidebarContent>
 
       <SidebarFooter className="p-3">
-        {access?.saves === false && (
+        {isReadOnly(itineraries.library) && (
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl bg-muted px-3 py-2 text-xs">
-            <p className="min-w-0 flex-1 basis-32 text-muted-foreground">{t("Changes aren't saved on Free. They're gone when you close this tab.")}</p>
-            <Button size="sm" className="pointer-coarse:h-10" onClick={seePlans}>
-              {t("See Plans")}
-            </Button>
+            <p className="min-w-0 flex-1 basis-32 text-muted-foreground">
+              {isGuest(itineraries.library) ? t("This itinerary can't be changed until its host gets Plus or Premium.") : t("Free keeps one itinerary, your oldest. Get Plus or Premium to change this one.")}
+            </p>
+            {!isGuest(itineraries.library) && (
+              <Button size="sm" className="pointer-coarse:h-10" onClick={seePlans}>
+                {t("See Plans")}
+              </Button>
+            )}
           </div>
         )}
         {view === "places" ? (

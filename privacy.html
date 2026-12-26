@@ -38,17 +38,17 @@
         <p>SkyHop is a trip planner made and run by Max Fu. This page says what it keeps about you, why, and who else sees it. In short: only you and the people you invite can open your trips, there are no ads, and your data is never sold. SkyHop does measure how it's used, and you can say no to that.</p>
         <h2>What SkyHop keeps</h2>
         <ul>
-          <li><strong>Your account:</strong> your name, email address, a random user ID that you can give to others, and profile picture if you add one. Your password is stored only in scrambled (hashed) form, so nobody can read it.</li>
+          <li><strong>Your account:</strong> your name, email address and whether you confirmed it, a random user ID that you can give to others, and profile picture if you add one. Your password is stored only in scrambled (hashed) form, so nobody can read it.</li>
           <li><strong>If you use Google:</strong> your name, email address, profile picture and Google account ID, plus the sign-in tokens Google sends. SkyHop doesn't use those tokens, and can't see your Gmail, Drive, contacts or anything else in your Google account.</li>
-          <li><strong>Your trips:</strong> the places, days, dates, routes, meals and notes you add, and a budget and what places cost, if you use those.</li>
+          <li><strong>Your trips:</strong> the places, days, dates, routes, meals and notes you add, and a budget and what places cost, if you use those. That's the same on every plan: on Free, your one trip is kept in your account too.</li>
           <li><strong>Your settings:</strong> such as language, hotel filters and which trip was open.</li>
           <li><strong>Trips you plan together:</strong> who is invited to a trip, who joined it, and when each person last had it open. People in it see who has it open right now. The person who made the trip, everyone in it and everyone invited to it see the names and profile pictures of the people in it. People in it can also see and change everything in the trip, including notes. Anyone with an account who types your exact email address or user ID can see your name and profile picture, to invite you.</li>
           <li><strong>Your plan and use of Sky:</strong> which plan you have, and how many questions you asked, to keep to its limits. For the free try, a scrambled code made from your email address, so that it can only be used once. Without a paid plan, also one made from your IP address, to limit how many questions one network can ask in a day. If someone types a wrong invite code, a scrambled code made from the IP address is also kept, to limit guessing. If someone types a wrong password, a scrambled code made from the email address counts it, to stop people guessing.</li>
           <li><strong>If you pay for a plan:</strong> the ID of your subscription, and when it renews or ends. SkyHop never sees your card number.</li>
-          <li><strong>Logins:</strong> the IP address and browser type of each login, to keep accounts secure and limit password guessing. If someone asks to reset your password, how often that happened that day, under a scrambled code made from your email address.</li>
+          <li><strong>Logins:</strong> the IP address and browser type of each login, to keep accounts secure and limit password guessing. If someone asks to reset your password, how often that happened that day, under a scrambled code made from your email address. The same is kept for the emails that ask you to confirm your address.</li>
         </ul>
         <h2>Why</h2>
-        <p>To run SkyHop: to log you in, save your trips, show them on your devices, send a password reset when you ask for one, and keep the service secure. Nothing is used for advertising.</p>
+        <p>To run SkyHop: to log you in, save your trips, show them on your devices, send a link to confirm your email address and a password reset when you ask for one, and keep the service secure. Nothing is used for advertising.</p>
         <h2 id="measuring">Measuring how SkyHop is used</h2>
         <p>To find out what works, what breaks and where people give up, SkyHop uses <strong>PostHog</strong>, which stores this in the European Union. It gets:</p>
         <ul>
@@ -67,7 +67,7 @@
           <li><strong>Vercel</strong> hosts the site and keeps short-term server logs.</li>
           <li><strong>Supabase</strong> hosts the database with your account and trips. On Premium, your browser also connects to it directly while the planner is open, to hear at once that someone invited you or changed a shared trip. So does everyone's in a shared trip whose host is on Premium. Nothing of a trip or an invitation is sent that way.</li>
           <li><strong>PostHog</strong> measures how SkyHop is used, as described <a href="#measuring">above</a>.</li>
-          <li><strong>Resend</strong> sends password reset emails.</li>
+          <li><strong>Resend</strong> sends the emails to confirm your address and to reset your password.</li>
           <li><strong>Google</strong>, only if you choose to continue with Google.</li>
           <li><strong>Polar</strong>, only if you choose a paid plan. It takes the payment as the seller, and gets your name, email address, IP address and SkyHop account ID, plus the card and billing details you type on its page. Its <a href="https://polar.sh/legal/privacy-policy">privacy policy</a> says how it handles them.</li>
         </ul>
@@ -75,8 +75,9 @@
         <h2>Maps, search, routes and photos</h2>
         <p>To show maps and find things, your browser asks these services directly. They see your IP address and what is being looked up, such as the words you search for or the places on a route. They don't get your name or email from SkyHop.</p>
         <ul>
-          <li><strong>Maps:</strong> OpenFreeMap and OpenStreetMap</li>
-          <li><strong>Search:</strong> Geoapify, Photon by Komoot, and OpenStreetMap</li>
+          <li><strong>Maps:</strong> on Free, OpenFreeMap and OpenStreetMap. On Plus and Premium, Google Maps</li>
+          <li><strong>Search:</strong> on Free, Geoapify, Photon by Komoot, and OpenStreetMap. On Plus and Premium, Google Maps, which also gives the ratings, photos and reviews of places</li>
+          <li><strong>Places in Sky's answers:</strong> Google Maps, on every plan. On Free that's the only time your browser asks Google Maps for anything</li>
           <li><strong>Routes and travel times:</strong> FOSSGIS (OpenStreetMap Germany) and Transitous</li>
           <li><strong>Photos and descriptions:</strong> Wikipedia, Wikidata and Wikimedia Commons, and sometimes trivago or Google for hotel or profile pictures</li>
         </ul>
