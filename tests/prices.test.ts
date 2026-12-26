@@ -20,3 +20,9 @@ test("the old amounts aren't left in the pages, docs or the pricing code", async
   const stale = /(?:59\.99|599\.90|\$59)/
   for (const file of files) expect(await readFile(file, "utf8"), file).not.toMatch(stale)
 })
+
+test("the pass stays off the pages people read until it is for sale", async () => {
+  for (const file of ["privacy.html", "terms.html", "docs/guide.md"]) {
+    expect(await readFile(file, "utf8"), file).not.toMatch(/Trip Pass|one-time pass|Pase de viaje|行程通行證/)
+  }
+})

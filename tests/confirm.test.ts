@@ -3,6 +3,7 @@ import { createEmailVerificationToken } from "better-auth/api"
 import { eq, like } from "drizzle-orm"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { account, subscription, usage, user } from "../server/db/schema.js"
+import { afterwards, finishedAfterwards } from "../server/http.js"
 import type { ApiError } from "../shared/api.js"
 import { browser, getMe, gone, makeApp, newItinerary, ok, PASSWORD, signUp, uid, type Person, type TestApp } from "./helpers.js"
 
@@ -15,7 +16,11 @@ const ask = async (person: Person) => {
 
 let mail: ReturnType<typeof vi.fn<(url: unknown, init: RequestInit) => Promise<Response>>>
 const sent = () => mail.mock.calls.map((call) => JSON.parse(call[1].body as string) as { to: string; text: string })
-const tokenTo = (email: string) => sent().findLast((m) => m.to === email)?.text.match(/http:\/\/localhost\/login\?confirm=([\w.-]+)\n/)?.[1]
+const tokenTo = (email: string) => {
+  const token = sent().findLast((m) => m.to === email)?.text.match(/http:\/\/localhost\/login\?confirm=([\w.-]+)\n/)?.[1]
+  if (!token) throw new Error(`No confirmation link for ${email}`)
+  return token
+}
 /** Every email was sent by the time the request was answered, or goes out right after. */
 const mailed = async (count: number) => {
   await vi.waitFor(() => expect(mail.mock.calls.length).toBeGreaterThanOrEqual(count))
@@ -37,9 +42,22 @@ beforeEach(() => {
   mail = vi.fn(async () => Response.json({ id: "1" }))
   vi.stubGlobal("fetch", mail)
 })
-afterEach(() => {
+afterEach(async () => {
+  // Signing up answers before the email goes out. The next test must not count that one.
+  await finishedAfterwards()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
+})
+
+test("a confirmation email that goes out after the answer can be waited for", async () => {
+  let sent = false
+  afterwards(new Promise((resolve) => setTimeout(() => {
+    sent = true
+    resolve(null)
+  }, 30)))
+  expect(sent).toBe(false)
+  await finishedAfterwards()
+  expect(sent).toBe(true)
 })
 
 describe("someone who doesn't pay", () => {
@@ -60,7 +78,7 @@ describe("someone who doesn't pay", () => {
     const t = await sender()
     const who = await signUp(t)
     await mailed(1)
-    const token = tokenTo(who.email)!
+    const token = tokenTo(who.email)
     expect(token).toBeTruthy()
     // On another device, where they aren't logged in.
     const phone = browser(t)
@@ -77,6 +95,7 @@ describe("someone who doesn't pay", () => {
     expect(await t.db.select().from(user).where(eq(user.id, who.id))).toEqual(before)
     await ok(who.post("/auth/delete-user", { password: PASSWORD }))
     const again = await signUp(t, who.email)
+    await mailed(2)
     expect((await phone.get(`/auth/verify-email?token=${token}`)).status).toBe(401)
     expect((await getMe(again)).access.mustConfirm).toBe(true)
   })
@@ -85,6 +104,7 @@ describe("someone who doesn't pay", () => {
     const t = await sender()
     const [who, other] = [await signUp(t), await signUp(t)]
     await mailed(2)
+    expect(sent().map((m) => m.to).sort()).toEqual([who.email, other.email].sort())
     const old = await createEmailVerificationToken(process.env.BETTER_AUTH_SECRET!, who.email, undefined, -60, { userId: who.id })
     const forged = await createEmailVerificationToken("another-secret-another-secret-another-secret", who.email, undefined, 3600, { userId: who.id })
     for (const token of [old, forged, "nonsense"]) expect((await who.get(`/auth/verify-email?token=${token}`)).status, token).toBe(401)
