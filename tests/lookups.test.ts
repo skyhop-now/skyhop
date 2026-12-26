@@ -23,7 +23,7 @@ afterEach(() => {
 const TRIP = "/fares?start=35.0,135.7&goal=34.9,135.8&start_time=2027-01-10T09:00:00"
 
 describe("who may ask", () => {
-  test.each([TRIP, "/yelp-photo?name=Ramen&lat=35&lng=135", "/site-photo?url=https://example.com"])("%s needs an account", async (path) => {
+  test.each([TRIP, "/yelp-photo?name=Ramen&lat=35&lng=135", "/site-photo?url=https://example.com", "/nominatim/search?q=Osaka&format=jsonv2"])("%s needs an account", async (path) => {
     await refused(browser(t).get(path), 401)
   })
 })
@@ -151,4 +151,18 @@ describe("GET /site-photo", () => {
     const html = `<meta property="og:image" content="/a.jpg?x=1&amp;y=2"><meta name="description" content="A quiet inn beside the river, close to everything in town.">`
     expect(readPreview(html, new URL("https://inn.example/en/"))).toMatchObject({ image: "https://inn.example/a.jpg?x=1&y=2" })
   })
+})
+
+test("Nominatim is asked with a User-Agent, and the same question is not sent twice", async () => {
+  const seen: { url: string; agent: string | null }[] = []
+  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+    seen.push({ url: String(input), agent: new Headers(init?.headers).get("User-Agent") })
+    return Response.json([{ lat: "34.68", lon: "135.52", display_name: "Osaka Castle", name: "Osaka Castle" }])
+  })
+  const first = await ok(who.get("/nominatim/search?q=Osaka+Castle&format=jsonv2"))
+  const second = await ok(who.get("/nominatim/search?q=Osaka+Castle&format=jsonv2"))
+  expect(first).toEqual(second)
+  expect(seen).toHaveLength(1)
+  expect(seen[0]!.url).toContain("nominatim.openstreetmap.org/search")
+  expect(seen[0]!.agent).toMatch(/SkyHop/)
 })

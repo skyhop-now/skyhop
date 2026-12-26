@@ -166,7 +166,7 @@ Keep this true: when you change how many calls are made, how much is sent along 
 1. **Plan**, one Gemini call for most questions, and at most 4 (`ROUNDS`), or 7 with the app's tools (`ROUNDS_WITH_TOOLS`), over all legs together. It reads the question, files, chat and trip, and decides what's needed. It only plans again when it asks to, when a change was refused, or once hotel prices are in. If Gemini can answer it alone, change the trip, or they name the place, it ends here.
 2. **Search**, only when what people post would help. Two searches on each of three sites, and a third on a site where those find fewer than 8 posts: 6 to 9 in all.
 3. **Write**. One Gemini call for ideas, or for something to add. For a whole trip it's **one call for each day**, up to 7 at a time (`planDays`, through `server/in-turn.ts`).
-4. **Find**, in the browser. Each place is looked up on Google Maps, on every plan. On Free the Google script loads only for this (`loadGoogle` in `src/lib/google.ts`), and asks for no photos or ratings (`detailFields` in `src/lib/google-find.ts`), which is the $17 price.
+4. **Find**, in the browser. On Plus and Premium each place is looked up on Google Maps. On Free it is looked up on OpenStreetMap (`findNamed` in `src/lib/geo.ts`), so Google Places content is never shown on the OpenStreetMap map.
 
 The Gemini calls are for one round of planning. Every extra round adds one, so at most 6 more. Each time the app does something, that's an extra round too.
 
@@ -207,12 +207,12 @@ Measured with real questions before Sky worked in rounds, gave costs and used th
 | 3 days | 23,000 | 4,000 | about $0.03 | about $0.06 | about $0.30 |
 | 7 days | 36,000 | 9,000 | about $0.06 | about $0.12 | about $0.70 |
 
-So on trips, **looking up places costs the most**, not the AI. It happens in the browser, so the server doesn't count or limit it. Only the number of stops does.
-The key is in the page for everyone, also on Free, so someone can call Google with it directly. What limits the bill is set in Google Cloud: the key's restrictions to our site and to the two APIs, and a daily quota ([docs/guide.md](docs/guide.md)).
+So on paid trips, **looking up places costs the most**, not the AI. It happens in the browser, so the server doesn't count or limit it. Only the number of stops does.
+The key is in the page for everyone, also on Free, so someone can call Google with it directly. What limits the bill is set in Google Cloud: the key's restrictions to our site and to the two APIs, and a daily quota ([docs/guide.md](docs/guide.md)). Free never loads that script.
 
 **What someone on Free can still cost**
 
-- Their one question for Sky, at most "Plan 3 days": 4 Gemini calls, 6 to 9 searches, and about 15 places on Google at $17 per 1,000, up to 3 lookups each. About $0.30 of Google once the 5,000 free ones a month are used, and more with spares.
+- Their one question for Sky, at most "Plan 3 days": 4 Gemini calls, 6 to 9 searches, and about 15 places on OpenStreetMap. No Google lookups.
 - Nothing for the map, search, ratings and photos: on Free those are OpenStreetMap's, and Google's ratings, photos and reviews aren't asked for.
 - It's held back by one question for each account, a confirmed email address first, 5 free tries a day from one network (`TRIES_PER_NETWORK`) and 200 questions a day for all who don't pay.
 
@@ -265,7 +265,7 @@ A week's plan counts as **one question**, like "do I need cash?", though it cost
 - **Free keeps one trip**: the oldest of their own, by when it was made and then by id (`changeable`). Someone back on Free with more can read and delete all of them, change only that one, and make no new one while they have one (`needRoomForTrip`, 422 `limit_reached`). Trips they joined don't count. A summary that can't be changed has `readOnly: true`, and the sidebar says so.
 - **When a host's plan ends**, the guests stay. The trip goes on working for everyone if it's the host's oldest, and is otherwise read-only for everyone. Nobody new gets in, also with an invitation or a code from before, until the host pays again. A Premium host with more than 5 people who goes to Plus keeps them all, and nobody new gets in until it's within 5.
 - Trips and chats are kept the same way on every plan: trips through the outbox, chats in `localStorage`. `src/lib/tab-store.ts` only picks up a trip that a page from before this handed over as it reloaded.
-- **Free gets OpenStreetMap's map and search, and no Google ratings, photos or reviews.** `access.maps` and `access.ratings` say so, `chooseMaps` in `src/lib/google.ts` applies them once before the planner shows, and the code asks `usesGoogle()`, `showsRatings()` and `findsOnGoogle()`, never the key. Another plan reloads the page, as a page can't swap its map. Nothing on the server pays Google, so there's nothing for it to refuse: see "What a question costs".
+- **Free gets OpenStreetMap's map and search, and no Google ratings, photos or reviews.** `access.maps` and `access.ratings` say so, `chooseMaps` in `src/lib/google.ts` applies them once before the planner shows, and the code asks `usesGoogle()`, `showsRatings()` and `findsOnGoogle()`, never the key. Sky finds places on the same map the trip shows. A place already saved with a Google id is looked up again on OpenStreetMap when the trip opens, and is not pinned until that works. Another plan reloads the page, as a page can't swap its map. Nothing on the server pays Google, so there's nothing for it to refuse: see "What a question costs".
 - A place that was kept without a photo is looked up again on a paid plan, so trips made on Free get their photos after an upgrade.
 - **Sky waits for a confirmed email address** from people who don't pay (`mustConfirm` in `server/confirm.ts`, asked in `spendQuestion` before anything is counted, 403 `unconfirmed`). See "Accounts" below.
 - `GET /me` tells the app what's allowed, in `access`: `trips`, `people` (0: can't host), `maps`, `ratings`, `sky` and `mustConfirm`. That's only for showing it. Hiding a button protects nothing: the server must refuse too.
@@ -304,7 +304,7 @@ Shorter, as each file says at its top what it does and why. [docs/guide.md](docs
 **The map and search**
 
 - Leaflet with MapLibre shows OpenStreetMap; with `VITE_GOOGLE_MAPS_API_KEY` it's Google Maps for those whose plan has it (`src/components/travel-map.tsx`, `google-travel-map.tsx`, picked in `src/App.tsx` by `usesGoogle()`). Pins are drawn in `src/lib/pins.ts`.
-- Search is Google's with that key and plan (`src/lib/google-search.ts`), or else OpenStreetMap's through Geoapify (`src/lib/geoapify.ts`, `VITE_GEOAPIFY_API_KEY`), which a hosted site needs. Everyone on Free searches this way, and its credits are shared by the whole site.
+- Search is Google's with that key and plan (`src/lib/google-search.ts`), or else OpenStreetMap's through Geoapify (`src/lib/geoapify.ts`, `VITE_GEOAPIFY_API_KEY`), which a hosted site needs. Everyone on Free searches this way, and its credits are shared by the whole site. Nominatim is asked through `GET /nominatim` (`server/nominatim.ts`), with a User-Agent, one question a second, and answers kept for 30 days in `geocode_cache`.
 - A place's photo, hours and rating are looked up in the browser (`src/lib/place-info.ts`, `google-photos.ts`, `ratings.ts`), Google's only on Plus and Premium. A pin only shows once its photo is there (`src/lib/spot-ready.ts`).
 
 **Days and routes**

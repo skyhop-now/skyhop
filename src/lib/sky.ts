@@ -134,9 +134,13 @@ const SAME_KM = 0.3
 const isPlanned = (spot: Named, places: Place[]) =>
   places.some((p) => distanceKm(p, spot) < SAME_KM && (plain(p.name).includes(plain(spot.name)) || plain(spot.name).includes(plain(p.name))))
 
+/** Wider than the area Sky named, for a place someone asks for by name. */
+const WIDER_KM = 1000
+
 /** Finds a spot. With `wider`, also in the region around it if it isn't in the area. "missing" when nothing matches well enough: no pin is better than one in the wrong place. */
 export async function locate(spot: Spot, area: Area, places: Place[], signal: AbortSignal, wider = false): Promise<FoundSpot | "planned" | "missing"> {
-  const onOsm = () => findNamed([spot.name, spot.localName].filter(Boolean), area, signal)
+  const names = [spot.name, spot.localName].filter(Boolean)
+  const onOsm = async () => (await findNamed(names, area, signal)) ?? (wider ? findNamed(names, { ...area, radiusKm: Math.max(area.radiusKm, WIDER_KM) }, signal) : null)
   const found = await (findsOnGoogle()
     ? findOnGoogle(spot, area, signal)
         .then((at) => at ?? (wider ? findOnGoogle(spot, area, signal, true) : null))
@@ -148,5 +152,6 @@ export async function locate(spot: Spot, area: Area, places: Place[], signal: Ab
       })
     : onOsm())
   if (!found) return "missing"
+  // OSM answers with its own name; the trip keeps the one Sky gave, as with Google.
   return isPlanned(found, places) || isPlanned({ ...found, name: spot.name }, places) ? "planned" : { ...spot, ...found, name: spot.name, id: crypto.randomUUID() }
 }
