@@ -59,7 +59,7 @@ for everyone to see, so a secret must never have that prefix.
 | `npm run build` | Types, then the production build into `dist/` |
 | `npm run db:generate` | Writes a migration after `server/db/schema.ts` changed |
 
-Before every push, `npm test`, `npm run lint` and `npm run build` should pass. There's no CI that does it for you.
+Before every push, `npm test`, `npm run lint` and `npm run build` should pass. GitHub Actions runs the same checks on every pull request to `main` and on every push to `main`: typecheck, lint, the full test suite against Postgres 17 (`TEST_DATABASE_URL`), the production build, and a check that `drizzle-kit generate` writes nothing new.
 
 Only one dev server can use `.data/` at a time. For a second one: `SKYHOP_DATA_DIR=/tmp/skyhop-two npm run dev -- --port 5174`.
 
