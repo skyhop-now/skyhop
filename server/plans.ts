@@ -9,7 +9,7 @@ import { canPay, paidBy } from "./polar.js"
 import { lockUser } from "./session.js"
 import { countOf, countOne, inbox, scrambled, today, uncountOne } from "./usage.js"
 
-/** Google Maps is paid for each place that's looked up, in the browser, where nothing counts it. So Free gets OpenStreetMap, and fewer days from Sky, whose places are found on Google. */
+/** Google Maps is paid for each place that's looked up, in the browser, where nothing counts it. So Free gets OpenStreetMap, and fewer days from Sky. */
 type Maps = { maps: Access["maps"]; ratings: boolean; /** The most days Sky plans at once. */ tripDays: number }
 const GOOGLE_MAPS: Maps = { maps: "google", ratings: true, tripDays: TRIP_DAYS }
 const OPEN_MAPS: Maps = { maps: "open", ratings: false, tripDays: TRIP_DAYS_FREE }

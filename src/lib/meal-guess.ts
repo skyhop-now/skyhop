@@ -120,7 +120,7 @@ export async function lookUpFacts(place: Place, signal: AbortSignal): Promise<Fa
     bounded: "1",
     viewbox: [place.lng - d, place.lat + d, place.lng + d, place.lat - d].join(","),
   })
-  const res = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {
+  const res = await fetch(`/api/nominatim/search?${params}`, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
   })
   if (!res.ok) throw new Error(`Lookup failed (${res.status})`)

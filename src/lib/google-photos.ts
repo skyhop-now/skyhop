@@ -8,7 +8,7 @@ export async function placesLibrary(signal: AbortSignal) {
     signal.throwIfAborted()
     const load = globalThis.google?.maps?.importLibrary
     if (load) return (await load("places")) as google.maps.PlacesLibrary
-    // On a plan without Google's map it only loads for Sky (loadGoogle), and is never waited for.
+    // On a plan without Google's map the script is never loaded, and is never waited for.
     if (!usesGoogle()) break
     await new Promise((r) => setTimeout(r, 200))
   }

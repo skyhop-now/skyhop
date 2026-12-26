@@ -1,5 +1,5 @@
 import { distanceKm, isCalled, plain, type Named } from "./geo"
-import { loadGoogle, showsRatings } from "./google"
+import { showsRatings } from "./google"
 import { keepPhotos, placesLibrary } from "./google-photos"
 import { msg, searchLanguage } from "./i18n"
 import { keepRating, ratingFields } from "./ratings"
@@ -98,8 +98,6 @@ export async function findOnGoogle(
   /** Looks in the wider region. For a place someone asks for by name, which may be somewhere else than Sky thought. */
   wider = false,
 ): Promise<Named | null> {
-  // Sky's places are found here on every plan, also one whose map is OpenStreetMap's.
-  await loadGoogle(searchLanguage())
   signal.throwIfAborted()
   const { Place } = await placesLibrary(signal)
   const radiusKm = wider ? WIDER_KM : area.radiusKm

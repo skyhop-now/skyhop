@@ -159,4 +159,19 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("on real Postgres", () => {
     }
     expect(contents(await read(other, theirs.id))).toEqual(fullTrip())
   })
+
+  it("keeps one Nominatim answer when the same place is looked up twice at once", async () => {
+    const { geocodeCache } = await import("../server/db/schema.js")
+    const key = "search?q=Osaka&format=jsonv2&lang=en"
+    const body = [{ name: "Osaka" }]
+    await Promise.all(
+      [1, 2, 3].map(() =>
+        t.db
+          .insert(geocodeCache)
+          .values({ key, body, at: new Date() })
+          .onConflictDoUpdate({ target: geocodeCache.key, set: { body, at: new Date() } }),
+      ),
+    )
+    expect(await count(sql`select count(*) n from geocode_cache where key = ${key}`)).toBe(1)
+  })
 })

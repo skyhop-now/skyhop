@@ -48,7 +48,8 @@ type NominatimResult = {
   namedetails?: Record<string, string> | null
 }
 
-const NOMINATIM = "https://nominatim.openstreetmap.org"
+/** Asked through our server, which adds a User-Agent, waits a second between questions, and keeps the answers. */
+const NOMINATIM = "/api/nominatim"
 
 function toCandidate(r: NominatimResult): Candidate {
   const parts = r.display_name.split(", ")
@@ -156,6 +157,7 @@ async function searchNominatim(text: string, near: MapView | null, signal?: Abor
   })
   if (!res.ok) throw new Error(msg("Search failed"))
   const results = (await res.json()) as NominatimResult[]
+  if (!Array.isArray(results)) throw new Error(msg("Search failed"))
   return results.map((r) => ({ key: `${r.osm_type?.[0]?.toUpperCase()}${r.osm_id}`, candidate: toCandidate(r), names: Object.values(r.namedetails ?? {}) }))
 }
 

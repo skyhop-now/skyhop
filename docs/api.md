@@ -44,6 +44,7 @@ Tables: [`server/db/schema.ts`](../server/db/schema.ts).
 | `GET /site-photo?url` | | `{ image, description }` | What a hotel's own website shows in link previews. Only public addresses are visited. 1,000 a day per person, together with Yelp photos |
 | `GET /stays?lat&lng&in&out&…` | | `{ stays }` | Hotels with live prices from trivago, for Stays. At most 500 a day for each person and 10,000 for everyone |
 | `GET /yelp-photo?name&lat&lng` | | `{ enabled, photo }` | `enabled` is false without `YELP_API_KEY`. Shares the limit above |
+| `GET /nominatim/:path?…` | | Nominatim's JSON | OpenStreetMap search, reverse and lookup, through our server. `path` is `search`, `reverse` or `lookup`. 400 a day per person and 20,000 for everyone. Answers are kept for 30 days |
 | `GET /itineraries` | | `ItineraryList` | Their own and those they joined, oldest first. `role` is only there when others are in it or invited, and `readOnly: true` when the host's plan doesn't keep it |
 | `GET /invitations` | | `InvitationList` | Itineraries they're invited to and haven't joined, with the host first in `people` |
 | `GET /invitations/live` | | `LiveTicket` | On Premium: where the browser hears at once that their invitations changed, like `GET /itineraries/:id/live`. `live` is null for everyone else, and where that isn't set up |

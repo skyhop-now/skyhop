@@ -343,3 +343,14 @@ export const travelLeg = pgTable(
 
 /** What Sky found on social media, kept for a week. Says nothing about who searched. */
 export const skySearch = pgTable("sky_search", { key: text("key").primaryKey(), posts: jsonb("posts").$type<Post[]>().notNull(), at: at("at").notNull() }, (t) => [index("sky_search_at_idx").on(t.at)]).enableRLS()
+
+/** Nominatim's answers, kept so the same place isn't asked for twice. Says nothing about who asked. */
+export const geocodeCache = pgTable(
+  "geocode_cache",
+  {
+    key: text("key").primaryKey(),
+    body: jsonb("body").notNull(),
+    at: at("at").notNull(),
+  },
+  (t) => [index("geocode_cache_at_idx").on(t.at)],
+).enableRLS()

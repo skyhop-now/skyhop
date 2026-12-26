@@ -24,6 +24,7 @@ import { PlaceNotes } from "@/components/place-notes"
 import { PlaceMenuItems } from "@/components/place-menu-items"
 import { COLLAPSE_TITLE, useCollapsed } from "@/lib/collapsed"
 import { distanceKm, formatDistance } from "@/lib/geo"
+import { shownPlace } from "@/lib/osm-places"
 import { mealLabel } from "@/lib/meals"
 import type { Building } from "@/lib/sky-trip"
 import type { TravelStore } from "@/lib/store"
@@ -219,7 +220,7 @@ export function PlacesView({
                           </span>
                         )}
                       </span>
-                      <span className="block truncate text-xs text-muted-foreground">{p.address}</span>
+                      <span className="block truncate text-xs text-muted-foreground">{shownPlace(p).address}</span>
                       <BookingTag booking={p.booking} className="mt-0.5" />
                       {p.notes && <PlaceNotes notes={p.notes} />}
                     </span>

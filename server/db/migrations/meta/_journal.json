@@ -92,6 +92,13 @@
       "when": 1798308992758,
       "tag": "0012_confirm-email",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798319392748,
+      "tag": "0013_brave_ultimatum",
+      "breakpoints": true
     }
   ]
 }

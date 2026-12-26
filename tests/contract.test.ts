@@ -73,6 +73,7 @@ const outside: Call[] = [
   ["POST", "/invitations/code/look", { code: "ABC234" }],
   ["POST", "/invitations/code/join", { code: "ABC234" }],
   ["GET", "/stays?lat=1&lng=1&in=2099-01-01&out=2099-01-02"],
+  ["GET", "/nominatim/search?q=Osaka&format=jsonv2"],
   ["POST", "/itineraries", { id: "new", name: null }],
 ]
 const label = ([method, url]: Call) => `${method} ${url}`
@@ -599,7 +600,7 @@ describe("the tables", () => {
     return who
   }
   // Not about anyone: attempts by address, tokens that run out by themselves, and what Sky found.
-  const SHARED = ["rate_limit", "verification", "sky_search"]
+  const SHARED = ["rate_limit", "verification", "sky_search", "geocode_cache"]
 
   test.each([
     ["the row", (app: TestApp, who: Person) => app.db.execute(sql`delete from "user" where id = ${who.id}`)],

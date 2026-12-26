@@ -1,5 +1,6 @@
 import type { SkyHotel } from "@shared/api"
 import type { FoundSpot } from "./sky"
+import { findsOnGoogle } from "./google"
 import { inMyLanguage } from "./google-find"
 import { CHAT_PREFIX as PREFIX, USER_KEY } from "./sync"
 
@@ -88,7 +89,7 @@ function write(itineraryId: string, { openId, chats }: Saved) {
 
 const revive = (chat: Chat): Chat => ({
   ...chat,
-  turns: chat.turns.map((turn) => ({ ...turn, spots: turn.spots.map((s) => ({ ...s, resolve: () => (s.googlePlaceId ? inMyLanguage(s) : Promise.resolve(s)) })) })),
+  turns: chat.turns.map((turn) => ({ ...turn, spots: turn.spots.map((s) => ({ ...s, resolve: () => (s.googlePlaceId && findsOnGoogle() ? inMyLanguage(s) : Promise.resolve(s)) })) })),
 })
 
 /** The chat that was open last, or a new one. */

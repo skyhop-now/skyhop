@@ -3,6 +3,7 @@ import { toast } from "sonner"
 import { useHotels } from "@/hooks/use-hotels"
 import { countFilters, findHotels, hotelQuery, loadFilters, rankHotels, saveFilters, type StayFilters } from "@/lib/hotels"
 import { getTrip } from "@/lib/library"
+import { shownOnMap } from "@/lib/osm-places"
 import type { StayTools } from "@/lib/sky-tools"
 import { suggestRegions, type Region } from "@/lib/stay"
 import type { Category, Day, Place } from "@/lib/types"
@@ -53,7 +54,7 @@ export function useStay() {
     try {
       const { places, days, categories } = getTrip()
       let all: Region[] = []
-      await suggestRegions(places as Place[], days as Day[], categories as Category[], signal, setProgress, (found) => {
+      await suggestRegions(shownOnMap(places as Place[]), days as Day[], categories as Category[], signal, setProgress, (found) => {
         all = found
         now.current.regions = found
         setRegions(found)

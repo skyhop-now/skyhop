@@ -13,6 +13,7 @@ import { count } from "@/lib/metrics"
 import { spotPicker } from "@/lib/spot-picker"
 import { addToTrip, routeDays, ticked, whole, withPrices, type Building } from "@/lib/sky-trip"
 import { TOOL_STEPS, type SkyTools } from "@/lib/sky-tools"
+import { holdsGoogle } from "@/lib/osm-places"
 import { preparePhoto } from "@/lib/spot-ready"
 import { actions, recordSky } from "@/lib/store"
 import type { SkyEvent, SkyHotel, Spot } from "@shared/api"
@@ -75,7 +76,7 @@ export function useSky(itineraryId: string, tripName: string, places: Place[], d
 
   // A question like "which of those is cheapest?" has no spots of its own, so the ones it's about stay.
   const shown = turns.find((turn) => turn.id === pickedTurn) ?? turns.findLast((turn) => turn.spots.length > 0)
-  const spots = (step && !pickedTurn ? turns.at(-1)! : shown)?.spots.filter((s) => !s.added) ?? []
+  const spots = ((step && !pickedTurn ? turns.at(-1)! : shown)?.spots.filter((s) => !s.added) ?? []).filter((s) => !holdsGoogle(s))
 
   /** Changes to another chat. One that's still being answered is stopped, and keeps what it has. */
   const change = (next: Chat) => {

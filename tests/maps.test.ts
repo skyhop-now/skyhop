@@ -10,12 +10,10 @@ type Google = {
   usesGoogle(): boolean
   showsRatings(): boolean
   findsOnGoogle(): boolean
-  loadGoogle(language: string): Promise<void>
 }
 const FREE: Maps = { maps: "open", ratings: false }
 const PAID: Maps = { maps: "google", ratings: true }
 
-let scripts: { src: string; onerror?: () => void; remove(): void }[]
 /** The site as it's built, with a key or without. */
 async function site(key: string) {
   vi.resetModules()
@@ -23,25 +21,24 @@ async function site(key: string) {
   return (await load("google")) as Google
 }
 beforeEach(() => {
-  scripts = []
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} })
   vi.stubGlobal("addEventListener", () => {})
   const node = { append: () => {}, appendChild: () => {}, setAttribute: () => {} }
-  vi.stubGlobal("document", { documentElement: {}, head: { ...node, append: (script: (typeof scripts)[number]) => scripts.push(script) }, createElement: () => ({ ...node, remove: () => {} }), createTextNode: () => node, addEventListener: () => {} })
+  vi.stubGlobal("document", { documentElement: {}, head: node, createElement: () => ({ ...node, remove: () => {} }), createTextNode: () => node, addEventListener: () => {} })
 })
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
 
-test("Free gets OpenStreetMap, and Sky's places are still found on Google", async () => {
+test("Free gets OpenStreetMap, and Sky finds its places there too", async () => {
   const { mapsFor } = await site("")
-  expect(mapsFor(FREE, true)).toEqual({ map: false, ratings: false, sky: true })
+  expect(mapsFor(FREE, true)).toEqual({ map: false, ratings: false, sky: false })
   expect(mapsFor(PAID, true)).toEqual({ map: true, ratings: true, sky: true })
   // Ratings come with Google's map, never alone.
-  expect(mapsFor({ maps: "open", ratings: true }, true)).toEqual({ map: false, ratings: false, sky: true })
+  expect(mapsFor({ maps: "open", ratings: true }, true)).toEqual({ map: false, ratings: false, sky: false })
   // An answer from before the server said: nothing that costs.
-  expect(mapsFor({} as Maps, true)).toEqual({ map: false, ratings: false, sky: true })
+  expect(mapsFor({} as Maps, true)).toEqual({ map: false, ratings: false, sky: false })
 })
 
 test("without a key everyone gets OpenStreetMap, whatever they pay for", async () => {
@@ -56,43 +53,21 @@ test("nothing of Google's until the account says what its plan has, and then by 
   google.chooseMaps(PAID)
   expect([google.usesGoogle(), google.showsRatings(), google.findsOnGoogle()]).toEqual([true, true, true])
   google.chooseMaps(FREE)
-  expect([google.usesGoogle(), google.showsRatings(), google.findsOnGoogle()]).toEqual([false, false, true])
+  expect([google.usesGoogle(), google.showsRatings(), google.findsOnGoogle()]).toEqual([false, false, false])
 })
 
-test("on Free, Google's script only loads when Sky looks for a place, and once", async () => {
+test("on Free, a card that asks for a photo or a rating doesn't load Google's script", async () => {
   const google = await site("a-key")
   google.chooseMaps(FREE)
   const { placesLibrary } = (await load("google-photos")) as { placesLibrary(signal: AbortSignal): Promise<unknown> }
-  // A card that asks for a photo or a rating doesn't load it, and doesn't wait ten seconds for it either.
   await expect(placesLibrary(AbortSignal.timeout(10_000))).rejects.toThrow("Google Maps didn't load")
-  expect(scripts).toHaveLength(0)
-  const loading = Promise.all([google.loadGoogle("zh-TW"), google.loadGoogle("zh-TW")])
-  expect(scripts).toHaveLength(1)
-  const url = new URL(scripts[0]!.src)
-  expect(url.origin + url.pathname).toBe("https://maps.googleapis.com/maps/api/js")
-  expect(Object.fromEntries(url.searchParams)).toMatchObject({ key: "a-key", libraries: "places", language: "zh-TW", loading: "async" })
-  ;(globalThis as unknown as Record<string, () => void>)[url.searchParams.get("callback")!]!()
-  await loading
 })
 
-test("a plan with Google's map never loads the script a second time", async () => {
-  const google = await site("a-key")
-  google.chooseMaps(PAID)
-  await google.loadGoogle("en")
-  expect(scripts).toHaveLength(0)
-})
-
-test("a place Sky finds on Free comes without photos and ratings, which cost more", async () => {
+test("Google's details, photos and ratings are asked for only on a plan that shows them", async () => {
   const google = await site("a-key")
   google.chooseMaps(FREE)
-  const fields: string[][] = []
-  const at = { displayName: "Osaka Castle", formattedAddress: "Osaka", location: { lat: () => 34.687, lng: () => 135.526 }, photos: [{}], rating: 4.4, userRatingCount: 90_000, fetchFields: async (asked: { fields: string[] }) => void fields.push(asked.fields) }
-  const Place = Object.assign(function () { return at }, { searchByText: async () => ({ places: [{ id: "g" }] }) })
-  vi.stubGlobal("google", { maps: { importLibrary: async () => ({ Place }) } })
-  const { findOnGoogle, detailFields } = (await load("google-find")) as { findOnGoogle(spot: object, area: object, signal: AbortSignal): Promise<object | null>; detailFields(): string[] }
-  const osaka = { name: "Osaka", lat: 34.69, lng: 135.5, radiusKm: 15, language: "ja" }
-  expect(await findOnGoogle({ name: "Osaka Castle", localName: "", address: "" }, osaka, new AbortController().signal)).toMatchObject({ name: "Osaka Castle", googlePlaceId: "g", lat: 34.687 })
-  expect(fields).toEqual([["displayName", "formattedAddress", "location"]])
+  const { detailFields } = (await load("google-find")) as { detailFields(): string[] }
+  expect(detailFields()).toEqual(["displayName", "formattedAddress", "location"])
   google.chooseMaps(PAID)
   expect(detailFields()).toEqual(["displayName", "formattedAddress", "location", "photos", "rating", "userRatingCount"])
 })

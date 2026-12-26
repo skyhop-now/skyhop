@@ -22,6 +22,7 @@ import { MealDialog } from "@/components/meal-dialog"
 import { isFoodCategory } from "@/lib/meals"
 import { loadSidebarWidth } from "@/lib/sidebar-width"
 import { GOOGLE_MAPS_API_KEY, usesGoogle } from "@/lib/google"
+import { reresolveGooglePlaces, shownOnMap, shownPlace } from "@/lib/osm-places"
 import { Button } from "@/components/ui/button"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
@@ -232,7 +233,15 @@ function Planner({ itineraries, revealed }: { itineraries: Itineraries; revealed
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const stay = useStay()
   const [tools] = useState(() => skyTools(stay.tools, setSelectedId))
-  const sky = useSky(itineraries.library.currentId, itineraries.library.items.find((i) => i.id === itineraries.library.currentId)?.name ?? "", store.places, store.days, store.categories, tools, selectedId)
+  const tripName = itineraries.library.items.find((i) => i.id === itineraries.library.currentId)?.name ?? ""
+  const sky = useSky(itineraries.library.currentId, tripName, store.places, store.days, store.categories, tools, selectedId)
+  // Places found on Google, from before this trip used OpenStreetMap, are looked up there again.
+  useEffect(() => {
+    if (usesGoogle()) return
+    const ctrl = new AbortController()
+    void reresolveGooglePlaces(store.places, tripName, store.updatePlace, ctrl.signal)
+    return () => ctrl.abort()
+  }, [store.places, store.updatePlace, tripName])
   const { view, categoryFilter, dayFilter } = store.display
   const setView = (view: View) => store.setDisplay({ view })
   const setCategoryFilter = (categoryFilter: string) => store.setDisplay({ categoryFilter })
@@ -277,8 +286,9 @@ function Planner({ itineraries, revealed }: { itineraries: Itineraries; revealed
 
   // What the map shows depends on the tab: categories in Places, the focused day's route in Days.
   const { mapPlaces, route, stopNumbers, fitKey } = useMemo(() => {
+    const visible = shownOnMap(store.places).map(shownPlace)
     if (view === "days" && activeDay) {
-      const byId = new Map(store.places.map((p) => [p.id, p]))
+      const byId = new Map(visible.map((p) => [p.id, p]))
       const stops = activeDay.placeIds.map((id) => byId.get(id)).filter((p): p is Place => !!p)
       return {
         mapPlaces: stops,
@@ -289,8 +299,8 @@ function Planner({ itineraries, revealed }: { itineraries: Itineraries; revealed
     }
     const places =
       view === "places" && activeCategory !== "all"
-        ? store.places.filter((p) => p.categoryId === activeCategory)
-        : store.places
+        ? visible.filter((p) => p.categoryId === activeCategory)
+        : visible
     return { mapPlaces: places, route: undefined, stopNumbers: undefined, fitKey: `${view}:${activeCategory}` }
   }, [view, activeDay, activeCategory, store.places])
 
