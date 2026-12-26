@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vi
 import { subscription, usage } from "../server/db/schema.js"
 import { forgetOld } from "../server/usage.js"
 import type { ApiError } from "../shared/api.js"
-import { aCategory, aDay, aPlace, contents, fullTrip, getMe, list, makeApp, newItinerary, ok, PASSWORD, read, signUp, uid, type Person, type TestApp } from "./helpers.js"
+import { aCategory, aDay, aPlace, contents, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, PASSWORD, read, signUp, uid, type Person, type TestApp } from "./helpers.js"
 
 let t: TestApp
 let who: Person
@@ -36,6 +36,11 @@ const needsPlan = async (answer: Promise<Response>) => {
   const res = await answer
   expect(res.status).toBe(402)
   expect(((await res.json()) as ApiError).error.code).toBe("plan_required")
+}
+const isFull = async (answer: Promise<Response>) => {
+  const res = await answer
+  expect(res.status).toBe(422)
+  expect(((await res.json()) as ApiError).error.code).toBe("limit_reached")
 }
 /** Has already asked this often this month. */
 const used = (person: Person, count: number) => t.db.insert(usage).values({ key: `sky:${person.id}`, period: new Date().toISOString().slice(0, 7), count, userId: person.id })
@@ -83,7 +88,7 @@ describe("before the plans start", () => {
     vi.stubEnv("SKYHOP_PLANS", value)
     await newItinerary(who, fullTrip())
     expect(await ask(who)).toBe(200)
-    expect((await getMe(who)).access).toEqual({ plan: null, endsAt: null, renewsAt: null, paid: false, saves: true, maps: "google", ratings: true, sky: { max: 30, left: 29, per: "day" }, mustConfirm: false })
+    expect((await getMe(who)).access).toEqual({ plan: null, endsAt: null, renewsAt: null, paid: false, trips: 100, people: 5, maps: "google", ratings: true, sky: { max: 30, left: 29, per: "day" }, mustConfirm: false })
   })
 
   test("a typing mistake turns them on, not off", async () => {
@@ -93,19 +98,57 @@ describe("before the plans start", () => {
 })
 
 describe("saving", () => {
-  test("Free can't change anything, but can read and delete what was saved before", async () => {
+  /** Every way to change a trip that's there. */
+  const inside = (id: string) => changes(id).slice(1)
+
+  test("Free keeps one trip on the server, and is refused a second", async () => {
+    expect((await getMe(who)).access).toMatchObject({ plan: "free", trips: 1, people: 0 })
+    for (const at of inside("").keys()) {
+      const { id } = await newItinerary(who, fullTrip())
+      const [method, url, body] = inside(id)[at]
+      expect((await who.send(method, url, body)).status, `${method} ${url}`).toBeLessThan(300)
+      await ok(who.del(`/itineraries/${id}`))
+    }
+    const first = { id: uid(), name: "Kept" }
+    await ok(who.post("/itineraries", first), 201)
+    await isFull(who.post("/itineraries", { id: uid(), name: "One more" }))
+    // The same one again is no second one.
+    await ok(who.post("/itineraries", first))
+    expect((await list(who)).itineraries).toMatchObject([{ id: first.id, name: "Kept" }])
+    expect((await list(who)).itineraries[0].readOnly).toBeUndefined()
+    // With that one gone, there's room again.
+    await ok(who.del(`/itineraries/${first.id}`))
+    await ok(who.post("/itineraries", { id: uid(), name: "Next" }), 201)
+  })
+
+  test("back on Free with several trips, only the oldest can be changed, and all can be read and deleted", async () => {
     await give(who, "plus")
-    const { id } = await newItinerary(who, fullTrip())
+    const { id: oldest } = await newItinerary(who, fullTrip())
+    const { id: newer } = await newItinerary(who, fullTrip())
     await t.db.delete(subscription)
-    for (const [method, url, body] of changes(id)) await needsPlan(who.send(method, url, body))
+    for (const [method, url, body] of inside(newer)) await needsPlan(who.send(method, url, body))
     // Other ways to write the same address, or to disguise the request.
-    for (const url of [`/itineraries/${id}/`, `/itineraries//${id}`, `/itineraries/${id}?_method=GET`]) expect((await who.patch(url, { name: "Changed" })).status).not.toBe(200)
-    await needsPlan(who.send("PATCH", `/itineraries/${id}`, { name: "Changed" }, { "X-HTTP-Method-Override": "GET" }))
-    expect(await read(who, id)).toMatchObject({ name: "Trip" })
-    expect(contents(await read(who, id))).toEqual(fullTrip())
-    expect((await list(who)).itineraries).toHaveLength(1)
-    expect((await who.del(`/itineraries/${id}`)).status).toBe(200)
-    expect((await list(who)).itineraries).toHaveLength(0)
+    for (const url of [`/itineraries/${newer}/`, `/itineraries//${newer}`, `/itineraries/${newer}?_method=GET`]) expect((await who.patch(url, { name: "Changed" })).status).not.toBe(200)
+    await needsPlan(who.send("PATCH", `/itineraries/${newer}`, { name: "Changed" }, { "X-HTTP-Method-Override": "GET" }))
+    expect(await read(who, newer)).toMatchObject({ name: "Trip" })
+    expect(contents(await read(who, newer))).toEqual(fullTrip())
+    // Which tab it's left on is theirs, like a setting. Along with a name it isn't.
+    await ok(who.patch(`/itineraries/${newer}`, { display: { view: "days" } }))
+    await needsPlan(who.patch(`/itineraries/${newer}`, { display: { view: "places" }, name: "Changed" }))
+    expect((await read(who, newer)).display.view).toBe("days")
+    expect((await list(who)).itineraries.map((i) => [i.id, i.readOnly])).toEqual([[oldest, undefined], [newer, true]])
+
+    await ok(who.patch(`/itineraries/${oldest}`, { name: "Changed" }))
+    await ok(who.post(`/itineraries/${oldest}/places`, { place: aPlace() }), 201)
+    // No more while there's one or more.
+    await isFull(who.post("/itineraries", { id: uid(), name: "New" }))
+    // With the oldest gone, the next one is it.
+    await ok(who.del(`/itineraries/${oldest}`))
+    expect((await list(who)).itineraries.map((i) => [i.id, i.readOnly])).toEqual([[newer, undefined]])
+    await ok(who.patch(`/itineraries/${newer}`, { name: "Changed" }))
+    await isFull(who.post("/itineraries", { id: uid(), name: "New" }))
+    await ok(who.del(`/itineraries/${newer}`))
+    await ok(who.post("/itineraries", { id: uid(), name: "New" }), 201)
   })
 
   test.each(["plus", "premium"] as const)("%s can change everything", async (plan) => {
@@ -116,28 +159,149 @@ describe("saving", () => {
       expect((await who.send(method, url, body)).status, `${method} ${url}`).toBeLessThan(300)
     }
   })
+})
 
-  test("Free can't invite or join, but can decline", async () => {
+describe("planning together", () => {
+  const invite = (host: Person, id: string, guest: Person) => host.post("/invitations", { itineraryId: id, email: guest.email })
+  const accept = (guest: Person, id: string) => guest.post(`/invitations/${id}/accept`, {})
+  const codeFor = async (host: Person, id: string) => (await ok<{ code: string }>(host.post("/invitations/code", { itineraryId: id }))).code
+  const join = (guest: Person, code: string) => guest.post("/invitations/code/join", { code })
+  const addPlace = (person: Person, id: string) => person.post(`/itineraries/${id}/places`, { place: aPlace({ id: uid() }) })
+
+  test("guests are free: anyone joins a trip whose host has a plan, and changes it", async () => {
+    const [host, invited, coded] = [await signUp(t), await signUp(t), await signUp(t)]
+    await give(host, "plus")
+    const { id } = await newItinerary(host, fullTrip())
+    const code = await codeFor(host, id)
+    await gone(invite(host, id, invited))
+    await gone(accept(invited, id))
+    expect(await ok<{ id: string }>(coded.post("/invitations/code/look", { code }))).toMatchObject({ id })
+    await gone(join(coded, code))
+    for (const guest of [invited, coded]) {
+      expect((await getMe(guest)).access.plan).toBe("free")
+      await ok(addPlace(guest, id), 201)
+      await ok(guest.patch(`/itineraries/${id}`, { name: "Ours" }))
+      expect((await list(guest)).itineraries).toMatchObject([{ id, role: "guest" }])
+      expect((await list(guest)).itineraries[0].readOnly).toBeUndefined()
+      await ok(guest.post(`/itineraries/${id}/here`, {}))
+    }
+    // A trip they joined isn't their one trip.
+    await ok(invited.post("/itineraries", { id: uid(), name: "Mine" }), 201)
+    await isFull(invited.post("/itineraries", { id: uid(), name: "One more" }))
+    expect((await list(invited)).itineraries.map((i) => i.readOnly)).toEqual([undefined, undefined])
+  })
+
+  test("Free can't host: no invitations, no code, no looking people up", async () => {
+    const friend = await signUp(t)
+    const { id } = await newItinerary(who, fullTrip())
+    await needsPlan(invite(who, id, friend))
+    await needsPlan(who.post("/invitations/code", { itineraryId: id }))
+    await needsPlan(who.post("/invitations/find", { email: friend.email }))
+    expect((await ok<{ invitations: unknown[] }>(friend.get("/invitations"))).invitations).toEqual([])
+    expect((await list(who)).itineraries[0].role).toBeUndefined()
+    // Someone else's trip is no more there for it.
+    const { id: theirs } = await newItinerary(friend, fullTrip())
+    await needsPlan(invite(who, theirs, friend))
+  })
+
+  test("anyone can decline, and nobody has to pay to stop sharing", async () => {
     const [host, friend] = [await signUp(t), await signUp(t)]
     await give(host, "plus")
     const { id } = await newItinerary(host, fullTrip())
-    const { code } = await ok<{ code: string }>(host.post("/invitations/code", { itineraryId: id }))
-    expect((await host.post("/invitations", { itineraryId: id, email: friend.email })).status).toBe(204)
-    await needsPlan(friend.post(`/invitations/${id}/accept`, {}))
-    await needsPlan(friend.post("/invitations/code/look", { code }))
-    await needsPlan(friend.post("/invitations/code/join", { code }))
-    await needsPlan(friend.post("/invitations", { itineraryId: id, email: who.email }))
-    await needsPlan(friend.post("/invitations/code", { itineraryId: id }))
-    await needsPlan(friend.post("/invitations/find", { email: who.email }))
+    await gone(invite(host, id, friend))
     const waiting = async () => (await ok<{ invitations: unknown[] }>(friend.get("/invitations"))).invitations
     expect(await waiting()).toHaveLength(1)
-    expect((await friend.del(`/invitations/${id}`)).status).toBe(204)
-    // Nobody has to pay to get others out of their trip. It's not theirs here, but the plan isn't why.
-    expect((await friend.del(`/itineraries/${id}/people`)).status).toBe(404)
+    await gone(friend.del(`/invitations/${id}`))
     expect(await waiting()).toEqual([])
+    // It's not theirs here, but the plan isn't why.
+    expect((await friend.del(`/itineraries/${id}/people`)).status).toBe(404)
+    await gone(invite(host, id, friend))
+    await gone(accept(friend, id))
+    await t.db.delete(subscription)
+    await gone(host.del(`/itineraries/${id}/people`))
     expect((await list(friend)).itineraries).toEqual([])
   })
 
+  test("when a host is back on Free, nobody new gets in, and it goes on as the host's one trip only if it's that one", async () => {
+    const [host, guest, late, stranger] = [await signUp(t), await signUp(t), await signUp(t), await signUp(t)]
+    await give(host, "premium")
+    const { id: oldest } = await newItinerary(host, fullTrip())
+    const { id: newer } = await newItinerary(host, fullTrip())
+    const codes = [await codeFor(host, oldest), await codeFor(host, newer)]
+    for (const id of [oldest, newer]) {
+      await gone(invite(host, id, guest))
+      await gone(accept(guest, id))
+      await gone(invite(host, id, late))
+    }
+    await t.db.delete(subscription)
+
+    // The guest stays in both, and goes on changing the one that the host's plan keeps.
+    await ok(addPlace(guest, oldest), 201)
+    await ok(addPlace(host, oldest), 201)
+    await needsPlan(addPlace(guest, newer))
+    await needsPlan(addPlace(host, newer))
+    expect((await read(guest, newer)).places).toEqual(fullTrip().places)
+    expect((await list(guest)).itineraries.map((i) => [i.id, i.role, i.readOnly])).toEqual([[oldest, "guest", undefined], [newer, "guest", true]])
+    // Paying themselves doesn't change whose trip it is.
+    await give(guest, "premium")
+    await needsPlan(addPlace(guest, newer))
+
+    for (const [at, id] of [oldest, newer].entries()) {
+      await needsPlan(invite(host, id, stranger))
+      await needsPlan(host.post("/invitations/code", { itineraryId: id }))
+      await isFull(accept(late, id))
+      await isFull(join(stranger, codes[at]))
+    }
+    expect((await list(late)).itineraries).toEqual([])
+    expect((await list(stranger)).itineraries).toEqual([])
+    // And they get in again once the host pays.
+    await give(host, "plus")
+    await gone(accept(late, newer))
+    await ok(addPlace(late, newer), 201)
+  })
+
+  test("Plus hosts 5 people and Premium 10, and going back to Plus removes nobody", async () => {
+    const host = await signUp(t)
+    await give(host, "plus")
+    const { id } = await newItinerary(host, fullTrip())
+    expect((await getMe(host)).access.people).toBe(5)
+    const guests: Person[] = []
+    const add = async () => {
+      guests.push(await signUp(t))
+      return invite(host, id, guests.at(-1)!)
+    }
+    for (let i = 1; i < 5; i++) await gone(add())
+    await isFull(add())
+    const code = await codeFor(host, id)
+    await isFull(join(guests.at(-1)!, code))
+
+    await give(host, "premium")
+    expect((await getMe(host)).access.people).toBe(10)
+    await gone(join(guests[4], code))
+    for (let i = 6; i < 10; i++) await gone(add())
+    await isFull(add())
+    for (const guest of guests.slice(0, 7)) await gone(accept(guest, id))
+    const people = async () => (await ok<{ people: { isInvited?: true }[] }>(host.post(`/itineraries/${id}/here`, {}))).people
+    expect(await people()).toHaveLength(10)
+
+    // Back on Plus with 10: everyone stays and goes on, but nobody gets in, not even with an invitation from before.
+    await give(host, "plus")
+    expect(await people()).toHaveLength(10)
+    await ok(addPlace(guests[0], id), 201)
+    await isFull(accept(guests[8], id))
+    await isFull(add())
+    await isFull(join(guests.at(-1)!, code))
+    // Until it's back to 5.
+    for (const guest of guests.slice(0, 5)) await ok(guest.del(`/itineraries/${id}`))
+    await gone(guests[7].del(`/invitations/${id}`))
+    expect(await people()).toHaveLength(4)
+    await gone(accept(guests[8], id))
+    await gone(add())
+    await isFull(add())
+  })
+})
+
+describe("on any plan", () => {
   test("settings and the profile work on Free", async () => {
     await ok(who.patch("/me/settings", { language: "es" }))
     expect((await ok<{ access: object }>(who.patch("/me", { name: "Ann" }))).access).toMatchObject({ plan: "free" })
@@ -146,15 +310,16 @@ describe("saving", () => {
 
 describe("getting a plan", () => {
   test("nothing someone sends gives them one", async () => {
-    const more = { plan: "premium", access: { plan: "premium", saves: true }, subscription: { plan: "premium" }, endsAt: null, saves: true }
+    const more = { plan: "premium", access: { plan: "premium", trips: 100, people: 10 }, subscription: { plan: "premium" }, endsAt: null, trips: 100, people: 10 }
     await who.patch("/me", { name: "A", ...more })
     await who.patch("/me/settings", { language: "en", ...more })
     await who.post("/auth/update-user", { name: "A", ...more })
     const sneaky = await signUp(t)
     await sneaky.post("/auth/sign-up/email", { name: "A", email: `${uid()}@example.com`, password: PASSWORD, ...more })
     for (const person of [who, sneaky]) {
-      expect((await getMe(person)).access).toMatchObject({ plan: "free", saves: false })
-      await needsPlan(person.post("/itineraries", { id: uid(), name: "New", ...more }))
+      expect((await getMe(person)).access).toMatchObject({ plan: "free", trips: 1, people: 0 })
+      await ok(person.post("/itineraries", { id: uid(), name: "New", ...more }), 201)
+      await isFull(person.post("/itineraries", { id: uid(), name: "One more", ...more }))
     }
     expect((await t.db.select().from(subscription)).filter((s) => [who.id, sneaky.id].includes(s.userId))).toEqual([])
   })
@@ -162,16 +327,19 @@ describe("getting a plan", () => {
   test("one person's plan does nothing for another", async () => {
     await give(who, "premium")
     const other = await signUp(t)
-    await needsPlan(other.post("/itineraries", { id: uid(), name: "New", userId: who.id }))
+    await ok(other.post("/itineraries", { id: uid(), name: "New", userId: who.id }), 201)
+    await isFull(other.post("/itineraries", { id: uid(), name: "One more", userId: who.id }))
+    expect((await list(who)).itineraries).toEqual([])
   })
 
   test("ends at its time, at once", async () => {
     const endsAt = new Date(Date.now() + 60_000)
     await give(who, "premium", endsAt)
-    expect((await getMe(who)).access).toEqual({ plan: "premium", endsAt: endsAt.toISOString(), renewsAt: null, paid: false, saves: true, maps: "google", ratings: true, sky: null, mustConfirm: false })
+    expect((await getMe(who)).access).toEqual({ plan: "premium", endsAt: endsAt.toISOString(), renewsAt: null, paid: false, trips: 100, people: 10, maps: "google", ratings: true, sky: null, mustConfirm: false })
     await give(who, "premium", new Date(Date.now() - 1000))
-    expect((await getMe(who)).access).toMatchObject({ plan: "free", endsAt: null, saves: false })
-    await needsPlan(who.post("/itineraries", { id: uid(), name: "New" }))
+    expect((await getMe(who)).access).toMatchObject({ plan: "free", endsAt: null, trips: 1, people: 0 })
+    await ok(who.post("/itineraries", { id: uid(), name: "New" }), 201)
+    await isFull(who.post("/itineraries", { id: uid(), name: "One more" }))
   })
 
   test("the database only knows the plans there are", async () => {

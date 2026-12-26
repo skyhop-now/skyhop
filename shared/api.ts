@@ -9,6 +9,8 @@ export const LIMITS = {
   itineraries: 100,
   /** Planning one itinerary together, with its host and whoever is invited. */
   people: 5,
+  /** The same in a trip whose host is on Premium. */
+  peoplePremium: 10,
   categories: 100,
   places: 2000,
   days: 400,
@@ -503,7 +505,10 @@ export type Access = {
   renewsAt: string | null
   /** Whether they pay for it themselves, so they can change or cancel it. */
   paid: boolean
-  saves: boolean
+  /** How many trips of their own they can have and change. Those they joined don't count. */
+  trips: number
+  /** How many people a trip they host can have, with them. 0: they can join trips, not host one. */
+  people: number
   /** Whose map and search they get: Google's, or OpenStreetMap's, which costs us nothing. */
   maps: "google" | "open"
   /** Whether they see Google's ratings, photos and reviews of places. */
@@ -523,6 +528,8 @@ export type ItinerarySummary = {
   updatedAt: string
   /** Only when others are in it or invited. */
   role?: "host" | "guest"
+  /** Its host's plan doesn't keep it, so it can be read and deleted, but not changed. */
+  readOnly?: true
 }
 export type ItineraryList = { currentId: string | null; itineraries: ItinerarySummary[] }
 export type FullItinerary = Trip & { id: string; name: string | null; createdAt: string; updatedAt: string }

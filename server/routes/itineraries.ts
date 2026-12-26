@@ -32,7 +32,7 @@ import { category, day, dayStop, itinerary, joinCode, member, place, presence, t
 import { afterwards, ApiFailure, body, notFound, type Env } from "../http.js"
 import { signal, tell, ticketFor, watched } from "../live.js"
 import { peopleIn, theirs } from "../members.js"
-import { hearsAtOnce } from "../plans.js"
+import { changeable, hearsAtOnce, needChangeable, needRoomForTrip } from "../plans.js"
 import { lockUser } from "../session.js"
 import { checkRoom, checkTrip, insertLegs, insertStops, insertTrip, loadDays, loadTrip, placeRow, toCategory, toPlace } from "./trip-data.js"
 
@@ -57,8 +57,11 @@ const reading = <T>(c: Context<Env>, read: (tx: Tx) => Promise<T>) =>
 /** The changes that moved the itinerary's version, which the others should hear about. */
 const touched = new WeakSet<Tx>()
 
-/** Runs a change to the itinerary in the address, one at a time, and undoes it if there's no room for it. */
-async function changing<T>(c: Context<Env>, change: (tx: Tx, row: Row) => Promise<T>) {
+/**
+ * Runs a change to the itinerary in the address, one at a time, and undoes it if there's no room for it. One that the
+ * host's plan doesn't keep is refused, unless it's only about how someone left it (`isOnlyView`).
+ */
+async function changing<T>(c: Context<Env>, change: (tx: Tx, row: Row) => Promise<T>, isOnlyView = false) {
   const id = param(c, "id")
   const userId = c.var.user.id
   let moved = false
@@ -70,6 +73,7 @@ async function changing<T>(c: Context<Env>, change: (tx: Tx, row: Row) => Promis
     await lockUser(tx, found.hostId)
     const [row] = await tx.select().from(itinerary).where(mine).for("update")
     if (!row) throw notFound("itinerary")
+    if (!isOnlyView) await needChangeable(tx, row.userId, id, userId)
     const answer = await change(tx, row)
     if (c.req.method !== "DELETE") await checkRoom(tx, row.userId, id)
     moved = touched.has(tx)
@@ -131,11 +135,15 @@ async function summaries(tx: Tx, userId: string, id?: string): Promise<Itinerary
     .from(itinerary)
     .where(and(theirs(tx, userId), id === undefined ? undefined : eq(itinerary.id, id)))
     .orderBy(asc(itinerary.createdAt), asc(itinerary.id))
+  // Asked once for each host, which is nearly always only them.
+  const kept = new Map<string, Set<string> | null>()
+  for (const { hostId } of rows) if (!kept.has(hostId)) kept.set(hostId, await changeable(tx, hostId))
   return rows.map(({ hostId, shared, ...r }) => ({
     ...r,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
     ...(shared && { role: hostId === userId ? ("host" as const) : ("guest" as const) }),
+    ...(kept.get(hostId)?.has(r.id) === false && { readOnly: true as const }),
   }))
 }
 
@@ -228,7 +236,7 @@ itineraries.post("/", async (c) => {
       return { created: false, answer: await full(tx, existing, userId) }
     }
     const [{ used }] = await tx.select({ used: count() }).from(itinerary).where(eq(itinerary.userId, userId))
-    if (used >= LIMITS.itineraries) throw limitReached(LIMITS.itineraries, "itineraries")
+    await needRoomForTrip(tx, userId, used)
     // Someone else can still take the id in between.
     const [row] = await tx
       .insert(itinerary)
@@ -257,13 +265,15 @@ itineraries.get("/:id", async (c) => {
 itineraries.patch("/:id", async (c) => {
   const { name, display, budget } = await body(c, UpdateItinerary)
   const userId = c.var.user.id
+  // Their tab and filters are theirs, like a setting, also in a trip that can't be changed.
+  const isOnlyView = name === undefined && budget === undefined
   const answer = await changing(c, async (tx, row) => {
     // A guest's own tab and filters are nothing for the others to load again.
     if (name !== undefined || budget !== undefined || (display && row.userId === userId)) await touch(tx, row.id, { name, budget })
     if (display) await saveDisplay(tx, row, userId, { ...(await displayFor(tx, row, userId)), ...display })
     const [summary] = await summaries(tx, userId, row.id)
     return summary
-  })
+  }, isOnlyView)
   return c.json(answer)
 })
 

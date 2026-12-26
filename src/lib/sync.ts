@@ -1,4 +1,4 @@
-import { handOff, tabStore, takeBack } from "./tab-store"
+import { heldBefore } from "./tab-store"
 import { ApiRequestError, request } from "./api"
 import { countChange } from "./metrics"
 
@@ -20,10 +20,6 @@ type Options = {
   onDrop: (entry: Entry, error: Error) => void
   /** Logged out, or someone else logged in. What's waiting stays for next time. */
   onSignedOut: () => void
-  /** Their plan doesn't save any more. What's waiting stays. */
-  onPlanEnded?: () => void
-  /** Keeps changes without ever sending them, for a plan that doesn't save. */
-  held?: boolean
   /** True while changes can't be sent, false once they go through again. */
   onTrouble?: (stuck: boolean) => void
   storage?: Store
@@ -139,7 +135,7 @@ export class Outbox {
   /** Waits until everything is sent, or `ms` have passed. False if something is still waiting. */
   async settle(ms: number) {
     this.commit()
-    if (this.#options.held || !this.pending().length) return true
+    if (!this.pending().length) return true
     if (this.#stopped) return false
     let timer: ReturnType<typeof setTimeout> | undefined
     let done = () => {}
@@ -185,7 +181,7 @@ export class Outbox {
   }
 
   async #run(): Promise<void> {
-    if (this.#running || this.#stopped || this.#options.held) return
+    if (this.#running || this.#stopped) return
     this.#running = true
     try {
       await (this.#options.lock ?? webLock)(this.#prefix, () => this.#drain())
@@ -211,7 +207,6 @@ export class Outbox {
       } catch (e) {
         const status = e instanceof ApiRequestError ? e.status : 400
         if (status === 401) return this.#stop()
-        if (status === 402) return this.#stop(this.#options.onPlanEnded)
         if (status === 0 || status === 429 || status >= 500) {
           // Not for a single hiccup.
           if (failures === 1) this.#options.onTrouble?.(true)
@@ -227,9 +222,9 @@ export class Outbox {
     }
   }
 
-  #stop(tell = this.#options.onSignedOut) {
+  #stop() {
     this.#stopped = true
-    tell?.()
+    this.#options.onSignedOut()
   }
 
   #pause(ms: number) {
@@ -254,51 +249,19 @@ export function openOutbox(userId: string, options: Options) {
   return outbox
 }
 
-/** For a plan that doesn't save: changes last until the page is closed, also through a reload. Settings still go in the other one. */
-export function holdOutbox(userId: string) {
-  const held = new Outbox(userId, { held: true, storage: tabStore, onDrop: () => {}, onSignedOut: () => {} })
-  addEventListener("pagehide", () => {
-    held.commit()
-    handOff()
-  })
-  addEventListener("pageshow", takeBack)
-  return held
-}
-
 /**
- * Moves someone's waiting changes to where their plan keeps them: to this tab when it doesn't save, and from there to
- * the browser, to be sent, once it does. Chats with Sky come along then. One that doesn't fit stays where it is.
+ * Free used to keep trips in the tab only. What a page from then handed over as it reloaded goes to the browser, to be
+ * sent like any other change, with its chats with Sky. One that doesn't fit is left out.
  */
-export function moveWaiting(userId: string, saves: boolean) {
-  const [from, to] = saves ? [tabStore, localStorage] : [localStorage, tabStore]
-  const chats = saves ? keysIn(from, `${CHAT_PREFIX}${userId}:`) : []
-  for (const key of [...keysIn(from, prefixOf(userId)).sort(), ...chats]) {
-    const value = from.getItem(key)!
-    if (!saves && isAlwaysSaved(value)) continue
+export function moveHeld(userId: string) {
+  for (const [key, value] of heldBefore()) {
+    if (!key.startsWith(prefixOf(userId)) && !key.startsWith(`${CHAT_PREFIX}${userId}:`)) continue
     try {
-      to.setItem(key, value)
+      localStorage.setItem(key, value)
     } catch {
       return
     }
-    from.removeItem(key)
   }
-}
-
-/** Settings, and deleting a whole trip, on every plan. */
-function isAlwaysSaved(entry: string) {
-  try {
-    const { method, path } = JSON.parse(entry) as Entry
-    return path === "/me/settings" || (method === "DELETE" && /^\/itineraries\/[^/]+$/.test(path))
-  } catch {
-    return true // unreadable: nothing to move
-  }
-}
-
-const keysIn = (storage: Store, prefix: string) => Array.from({ length: storage.length }, (_, i) => storage.key(i)!).filter((key) => key.startsWith(prefix))
-
-/** Forgets trips and chats that were only in this tab. */
-export function forgetHeld() {
-  for (const key of keysIn(tabStore, "")) tabStore.removeItem(key)
 }
 
 /**
@@ -308,6 +271,5 @@ export function forgetHeld() {
 export async function flushAndClear(): Promise<boolean> {
   if (outbox && !(await outbox.settle(10_000))) return false
   localStorage.removeItem(USER_KEY)
-  forgetHeld()
   return true
 }

@@ -1,11 +1,9 @@
 import type { SkyHotel } from "@shared/api"
 import type { FoundSpot } from "./sky"
 import { inMyLanguage } from "./google-find"
-import { getAccess } from "./library"
 import { CHAT_PREFIX as PREFIX, USER_KEY } from "./sync"
-import { tabStore } from "./tab-store"
 
-/** The chats with Sky about each itinerary. They're only kept in this browser, until they're deleted or someone logs out. On a plan that doesn't save, until the page is closed. */
+/** The chats with Sky about each itinerary. They're only kept in this browser, until they're deleted or someone logs out. */
 
 /** A hotel, and when its price was found. */
 export type DatedHotel = SkyHotel & { at: number }
@@ -57,15 +55,13 @@ const KEEP_TURNS = 60
 const KEEP_CHATS = 50
 const keyOf = (itineraryId: string) => `${PREFIX}${localStorage.getItem(USER_KEY) ?? ""}:${itineraryId}`
 
-/** Chats about a trip from before their plan ended stay with it. */
-const storeOf = (key: string) => (getAccess()?.saves === false && localStorage.getItem(key) === null ? tabStore : localStorage)
 
 export const newChat = (): Chat => ({ id: crypto.randomUUID(), at: Date.now(), turns: [] })
 
 function read(itineraryId: string): Saved {
   try {
     const key = keyOf(itineraryId)
-    const saved = JSON.parse(storeOf(key).getItem(key) ?? "null") as Saved | Turn[] | null
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null") as Saved | Turn[] | null
     if (!saved) return { openId: null, chats: [] }
     if (!Array.isArray(saved)) return saved
     // There used to be only one chat.
@@ -77,7 +73,7 @@ function read(itineraryId: string): Saved {
 
 function write(itineraryId: string, { openId, chats }: Saved) {
   const key = keyOf(itineraryId)
-  const store = storeOf(key)
+  const store = localStorage
   let kept = chats.toSorted((a, b) => b.at - a.at).slice(0, KEEP_CHATS)
   if (kept.length === 0) return store.removeItem(key)
   while (kept.length > 0) {
@@ -130,7 +126,6 @@ export function restoreChat(itineraryId: string, chat: Chat) {
 /** Forgets the chats about one itinerary, or all of them. */
 export function forgetChats(itineraryId?: string) {
   if (itineraryId) {
-    tabStore.removeItem(keyOf(itineraryId))
     return localStorage.removeItem(keyOf(itineraryId))
   }
   for (const key of Object.keys(localStorage)) if (key.startsWith(PREFIX)) localStorage.removeItem(key)
