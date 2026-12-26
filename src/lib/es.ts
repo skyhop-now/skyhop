@@ -765,7 +765,7 @@ export const es: Record<keyof typeof zh, string> = {
   "This itinerary's host can't add anyone right now.": "El anfitrión de este itinerario no puede añadir a nadie por ahora.",
   "Free keeps one itinerary": "El plan gratis guarda un itinerario",
   "1 itinerary": "1 itinerario",
-  "Planning Together": "Planear Juntos",
+  "Planning Together": "Planear juntos",
   "Up to {n} people": "Hasta {n} personas",
   "As a guest": "Como invitado",
   "You've used your free try with Sky. Get Plus or Premium to keep asking.": "Ya usaste tu prueba gratis de Sky. Consigue Plus o Premium para seguir preguntando.",

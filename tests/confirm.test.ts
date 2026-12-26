@@ -160,6 +160,19 @@ describe("sending it again", () => {
     await mailed(5)
   })
 
+  test("one that couldn't be sent doesn't count towards the day's few", async () => {
+    const t = await sender()
+    const who = await signUp(t)
+    await mailed(1)
+    mail.mockImplementation(async () => Response.json({ message: "no" }, { status: 403 }))
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {})
+    for (let i = 0; i < 3; i++) expect((await who.post("/me/confirmation", undefined)).status).toBe(503)
+    quiet.mockRestore()
+    mail.mockImplementation(async () => Response.json({ id: "1" }))
+    // With those counted, the second of these would be one too many for the inbox.
+    for (let i = 0; i < 2; i++) await gone(who.post("/me/confirmation", undefined))
+  })
+
   test("can't fill an inbox with more accounts, or with Better Auth's own way of asking", async () => {
     const t = await sender()
     const name = uid().slice(0, 8)

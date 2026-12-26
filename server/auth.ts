@@ -6,7 +6,7 @@ import { and, eq, isNotNull, like } from "drizzle-orm"
 import type { Config } from "../shared/api.js"
 import type { Db } from "./db/client.js"
 import * as schema from "./db/schema.js"
-import { CONFIRM_FOR, countConfirmation } from "./confirm.js"
+import { CONFIRM_FOR, countConfirmation, uncountConfirmation } from "./confirm.js"
 import { canSendEmail, sendConfirmation, sendPasswordReset } from "./email.js"
 import { afterwards, forLog } from "./http.js"
 import { macSignIn } from "./mac.js"
@@ -148,7 +148,13 @@ export function createAuth(db: Db, { production = process.env.NODE_ENV === "prod
           // Quietly, like a reset: an account can be made with anyone's address.
           if (!(await countConfirmation(db, user.email))) return
           // Our own page asks for it, so a mail scanner that only opens links confirms nothing.
-          await sendConfirmation(user.email, `${new URL(url).origin}/login?confirm=${token}`)
+          try {
+            await sendConfirmation(user.email, `${new URL(url).origin}/login?confirm=${token}`)
+          } catch (e) {
+            // One that never went out doesn't use up their tries for the day.
+            await uncountConfirmation(db, user.email)
+            throw e
+          }
         },
       },
     }),

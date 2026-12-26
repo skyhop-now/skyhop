@@ -177,7 +177,8 @@ function ConfirmFirst({ text }: { text: string }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted px-3 py-2">
       <span className="min-w-0 flex-1 basis-48">{text}</span>
-      <Button size="sm" className="pointer-coarse:h-10" disabled={state !== "idle"} onClick={() => void send()}>
+      {/* Not disabled: the keyboard's focus would be lost with it. */}
+      <Button size="sm" className="pointer-coarse:h-10 aria-disabled:pointer-events-none aria-disabled:opacity-50" aria-disabled={state !== "idle"} onClick={() => state === "idle" && void send()}>
         {state === "sending" && <Loader2Icon className="animate-spin motion-reduce:animate-none" />}
         {state === "sent" && <CheckIcon />}
         {t(state === "sent" ? "Email Sent" : "Send Email Again")}

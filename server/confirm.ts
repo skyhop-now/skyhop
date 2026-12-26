@@ -4,7 +4,7 @@ import type { Db } from "./db/client.js"
 import { account, user } from "./db/schema.js"
 import { canSendEmail } from "./email.js"
 import { ApiFailure, forLog } from "./http.js"
-import { countOf, countOne, dailyLimit, inbox, scrambled, today } from "./usage.js"
+import { countOf, countOne, dailyLimit, inbox, scrambled, today, uncountOne } from "./usage.js"
 
 /**
  * Confirming an email address. Signing up and planning never wait for it: only Sky does, for people who don't pay, as
@@ -27,6 +27,12 @@ const askedAgain = dailyLimit("confirm", PER_INBOX, TOO_MANY)
 
 /** Counts one more email to this address, unless that's too many. The inbox first, so one address can't use up everyone's. */
 export const countConfirmation = async (db: Db, email: string) => (await countOne(db, toInbox(email), PER_INBOX)) && (await countOne(db, toEveryone(), PER_DAY))
+
+/** Takes that back, for an email that couldn't be sent. */
+export const uncountConfirmation = async (db: Db, email: string) => {
+  await uncountOne(db, toInbox(email))
+  await uncountOne(db, toEveryone())
+}
 
 /**
  * Whether Sky waits for them to confirm their address. Not where no email can be sent, as in development, nor for

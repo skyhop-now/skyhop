@@ -222,7 +222,10 @@ function openBox(userId: string) {
       } catch {
         // They'll catch up when they're next looked at.
       }
-      void reload()
+      // Their plan may have ended while the page was open: what it shows of it catches up too.
+      void reload().then(() => {
+        if (error instanceof ApiRequestError && error.code === "plan_required") void refreshAccess()
+      })
     },
     onSignedOut: leave,
     onTrouble: (stuck) => {
