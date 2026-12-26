@@ -63,7 +63,10 @@ export function createApp({ db, auth }: Deps) {
 
   app.notFound((c) => c.json(failure("not_found", "There's nothing here."), 404))
   app.onError((e, c) => {
-    if (e instanceof ApiFailure) return c.json(failure(e.code, e.message), e.status)
+    if (e instanceof ApiFailure) {
+      if (e.retryAfter) c.header("Retry-After", String(e.retryAfter))
+      return c.json(failure(e.code, e.message), e.status)
+    }
     if (e instanceof HTTPException) return c.json(failure("bad_request", e.message || "Bad request."), e.status)
     console.error(c.req.method, c.req.path, forLog(e))
     return c.json(failure("internal", "Something went wrong on our side. Try again."), 500)

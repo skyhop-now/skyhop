@@ -78,6 +78,7 @@ export function Login() {
   const [changed, setChanged] = useState(false)
   const [preview, setPreview] = useState<Invitation | null>(null)
   const [inviteProblem, setInviteProblem] = useState<string>()
+  const [inviteHeld, setInviteHeld] = useState(false)
   const mode = asked === "forgot" && !config?.passwordReset ? "login" : asked
   const signup = mode === "signup"
   const panel = useRef<HTMLDivElement>(null)
@@ -96,8 +97,10 @@ export function Login() {
     getConfig().then(setConfig, () => {}) // Without it, the buttons ask again when they're used.
     if (invite) {
       lookAtCode(invite).then(setPreview, (e: unknown) => {
-        setInviteProblem(e instanceof ApiRequestError ? errorText(e) : t("This invite has expired or was taken back."))
-        if (!(e instanceof ApiRequestError && e.status === 0)) keepInvite(null)
+        const held = e instanceof ApiRequestError && (e.status === 0 || e.status === 429)
+        setInviteHeld(held)
+        setInviteProblem(e instanceof ApiRequestError && e.status === 429 ? t("Too many invite lookups right now. You can still continue, and we'll try the invite again afterwards.") : e instanceof ApiRequestError ? errorText(e) : t("This invite has expired or was taken back."))
+        if (!held) keepInvite(null)
       })
     }
     // Already signed in. Someone with a link from an email still gets to use it.
@@ -118,7 +121,7 @@ export function Login() {
         notice={changed ? t("Your password is changed. Log in with the new one.") : inviteNotice(preview, inviteProblem)}
         problem={problem && t(problem)}
         onContinue={enterApp}
-        invited={!!invite && !inviteProblem}
+        invited={!!invite && (!inviteProblem || inviteHeld)}
       />
     ),
     signup: (
@@ -129,7 +132,7 @@ export function Login() {
         onEmailChange={setEmail}
         notice={inviteNotice(preview, inviteProblem)}
         onContinue={enterApp}
-        invited={!!invite && !inviteProblem}
+        invited={!!invite && (!inviteProblem || inviteHeld)}
       />
     ),
     forgot: config?.passwordReset && <ForgotForm email={email} onEmailChange={setEmail} />,

@@ -82,7 +82,7 @@ describe("who may use it", () => {
   })
 
   test("signed out: looking at a code is allowed, joining is not", async () => {
-    await refused(browser(t).post("/invitations/code/look", { code: "ABC234" }), 404)
+    expect(await ok(browser(t).post("/invitations/code/look", { code: "ABC234" }))).toEqual({ invitation: null })
     await refused(browser(t).post("/invitations/code/join", { code: "ABC234" }), 401)
   })
 

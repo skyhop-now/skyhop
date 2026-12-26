@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import type { Tx } from "../server/db/client.js"
 import { user } from "../server/db/schema.js"
 import { LIMITS, type FullItinerary } from "../shared/api.js"
+import { LOOK_MINUTE } from "../server/routes/invitations.js"
 import { PASSWORD, aDay, aLeg, aPlace, browser, contents, dayOf, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, read, refused, signUp, uid, type TestApp } from "./helpers.js"
 
 const times = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i))
@@ -190,5 +191,18 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("on real Postgres", () => {
     await refused(guest.get(`/itineraries/${id}`), 404)
     expect((await list(guest)).itineraries.some((trip) => trip.id === id)).toBe(false)
     expect((await list(host)).itineraries[0].role).toBeUndefined()
+  })
+
+  it("lets only as many signed-out lookups through as the minute limit, when they try at once", async () => {
+    const host = await signUp(t)
+    const { id } = await newItinerary(host, fullTrip())
+    const { code } = await ok<{ code: string }>(host.post("/invitations/code", { itineraryId: id }))
+    const visitor = browser(t)
+    const answers = await Promise.all(times(LOOK_MINUTE + 8, () => visitor.post("/invitations/code/look", { code })))
+    expect(answers.filter((r) => r.status === 200)).toHaveLength(LOOK_MINUTE)
+    expect(answers.filter((r) => r.status === 429)).toHaveLength(8)
+    for (const blocked of answers.filter((r) => r.status === 429)) {
+      expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0)
+    }
   })
 })

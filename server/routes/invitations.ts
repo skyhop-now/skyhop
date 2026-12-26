@@ -2,16 +2,16 @@ import { randomInt } from "node:crypto"
 import { and, asc, count, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm"
 import { Hono, type Context } from "hono"
 import type { z } from "zod"
-import { CODE_CHARACTERS, CODE_LENGTH, FindPerson, Id, LIMITS, MakeCode, SendInvitation, UseCode, type FoundPerson, type Invitation, type JoinCode, type LiveTicket } from "../../shared/api.js"
+import { CODE_CHARACTERS, CODE_LENGTH, FindPerson, Id, LIMITS, MakeCode, SendInvitation, UseCode, type FoundPerson, type Invitation, type JoinCode, type LiveTicket, type LookedUp } from "../../shared/api.js"
 import type { Db, Tx } from "../db/client.js"
 import { category, itinerary, joinCode, member, user } from "../db/schema.js"
 import { afterwards, ApiFailure, body, ipOf, notFound, type Env } from "../http.js"
 import { inboxFor, signal, tell } from "../live.js"
 import { theirs, toPerson } from "../members.js"
-import { hearsAtOnce, needHosting, needPlaceWith, networkCounter } from "../plans.js"
+import { hearsAtOnce, needHosting, needPlaceWith, networkCounter, networkCounterAt } from "../plans.js"
 import { lockUser } from "../session.js"
 import { touch } from "./itineraries.js"
-import { countOne, dailyLimit, DAY_MS, today, uncountOne } from "../usage.js"
+import { countOf, countOne, dailyLimit, DAY_MS, today, uncountOne } from "../usage.js"
 
 /** An address or ID says whose account it is, so nobody may try out long lists of them. */
 const search = dailyLimit("find-person", 100, "That's a lot of searches for one day. Try again tomorrow.")
@@ -185,6 +185,49 @@ const CODE_LASTS_MS = DAY_MS
 /** Wrong codes in a day. There are a billion codes, so this few guesses never find one. */
 const WRONG_EACH = 20
 const WRONG_NETWORK = 100
+/** Lookups from one signed-out network. A person opening a link needs a handful, not dozens. */
+export const LOOK_MINUTE = 10
+export const LOOK_HOUR = 50
+/** Signed-in lookups, per person. The join dialog looks once for each code they type. */
+export const LOOK_MINUTE_USER = 60
+export const LOOK_HOUR_USER = 200
+/** Failed lookups from everyone in an hour. Only misses count, so a real invite still opens. */
+export const LOOK_FAILED_HOUR = 1000
+/** Found and not-found wait at least this long, so one isn't quicker to tell apart. */
+export const LOOK_MS = 40
+/** When failed lookups have filled the hour, everyone waits this much longer. */
+export const LOOK_SLOW_MS = 250
+const LOOK_BUSY = "Too many invite lookups right now. Try again in a minute."
+
+const minuteOf = (now = new Date()) => now.toISOString().slice(0, 16)
+const hourOf = (now = new Date()) => now.toISOString().slice(0, 13)
+const untilMinute = (now = Date.now()) => Math.max(1, Math.ceil((60_000 - (now % 60_000)) / 1000))
+const untilHour = (now = Date.now()) => Math.max(1, Math.ceil((3_600_000 - (now % 3_600_000)) / 1000))
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const failedLooks = () => ({ key: "join-look-failed", period: hourOf() })
+
+async function takeLook(db: Db, counter: { key: string; period: string; userId?: string }, max: number, retryAfter: number) {
+  if (!(await countOne(db, counter, max))) throw new ApiFailure("too_many", LOOK_BUSY, retryAfter)
+}
+
+/** Counts this lookup before the code is checked, so many at once can't get past the limit. */
+async function limitLook(c: Context<Env>) {
+  const { db } = c.var
+  const who = c.var.user as typeof c.var.user | undefined
+  const ip = ipOf(c)
+  if (who) {
+    await takeLook(db, { key: `join-look:${who.id}`, period: minuteOf(), userId: who.id }, LOOK_MINUTE_USER, untilMinute())
+    await takeLook(db, { key: `join-look:${who.id}`, period: hourOf(), userId: who.id }, LOOK_HOUR_USER, untilHour())
+    return
+  }
+  await takeLook(db, networkCounterAt("join-look-minute", ip, minuteOf()), LOOK_MINUTE, untilMinute())
+  await takeLook(db, networkCounterAt("join-look-hour", ip, hourOf()), LOOK_HOUR, untilHour())
+}
+
+async function sameLookTime(started: number, slow: boolean) {
+  const wait = (slow ? LOOK_SLOW_MS : LOOK_MS) - (Date.now() - started)
+  if (wait > 0) await pause(wait)
+}
 
 const newCode = () => Array.from({ length: CODE_LENGTH }, () => CODE_CHARACTERS[randomInt(CODE_CHARACTERS.length)]).join("")
 const isValid = () => gt(joinCode.endsAt, new Date())
@@ -232,11 +275,25 @@ async function stillOpen(tx: Tx, itineraryId: string, code: string) {
 }
 
 invitations.post("/code/look", async (c) => {
+  const started = Date.now()
   const { code } = await body(c, UseCode)
-  const id = await tripWith(c, code)
-  const [found] = await c.var.db.transaction((tx) => describe(tx, [id]), { isolationLevel: "repeatable read", accessMode: "read only" })
-  if (!found) throw goneInvite()
-  return c.json(found satisfies Invitation)
+  await limitLook(c)
+  const slow = (await countOf(c.var.db, failedLooks())) >= LOOK_FAILED_HOUR
+  let invitation: Invitation | null = null
+  try {
+    const id = await tripWith(c, code)
+    const [found] = await c.var.db.transaction((tx) => describe(tx, [id]), { isolationLevel: "repeatable read", accessMode: "read only" })
+    invitation = found ?? null
+  } catch (e) {
+    if (!(e instanceof ApiFailure && e.code === "not_found")) throw e
+    const allowed = await countOne(c.var.db, failedLooks(), LOOK_FAILED_HOUR)
+    if (slow || !allowed) {
+      await sameLookTime(started, true)
+      throw new ApiFailure("too_many", LOOK_BUSY, untilHour())
+    }
+  }
+  await sameLookTime(started, slow)
+  return c.json({ invitation } satisfies LookedUp)
 })
 
 invitations.post("/code/join", async (c) => {

@@ -5,7 +5,7 @@ Tables: [`server/db/schema.ts`](../server/db/schema.ts).
 
 - Someone else's itinerary answers 404, exactly like one that doesn't exist, unless they joined it. Being invited opens nothing yet.
 - Errors: `{ "error": { "code", "message" } }` with 400 `bad_request`, 401 `unauthorized`, 402 `plan_required`, 403 `forbidden` or `unconfirmed`, 404 `not_found`,
-  409 `conflict`, 413 `too_large`, 422 `limit_reached`, 503 `unavailable`, 500 `internal`.
+  409 `conflict`, 413 `too_large`, 422 `limit_reached`, 429 `too_many` with `Retry-After`, 503 `unavailable`, 500 `internal`.
 - The browser makes the ids, so every request can safely be sent again: creating something that already exists with the same id
   answers 200 with what's there and changes nothing, `PUT`s give the same result twice, and deleting something already gone
   succeeds and changes nothing.
@@ -52,7 +52,7 @@ Tables: [`server/db/schema.ts`](../server/db/schema.ts).
 | `POST /invitations/:id/accept` | | 204 | `:id` is the itinerary's. On every plan. From then on they can read and change it like the host, but not invite. Moves the itinerary's version, so the others see them. Locks the host, then the trip, then the joiner |
 | `DELETE /invitations/:id` | | 204 | Declines it, on every plan. One they already joined stays |
 | `POST /invitations/code` | `MakeCode` | `JoinCode` | Only the host can, on Plus or Premium. The same code until it ends, after 24 hours; then a new one. Whoever has it can join, while there's room |
-| `POST /invitations/code/look` | `UseCode` | `Invitation` | What the code is for. Works signed out, so an invite link can show the trip before Sign Up. 404 `This invite has expired or was taken back.` when it isn't right or has ended. 20 wrong ones a day per person (when logged in) and 100 per network, then 422 |
+| `POST /invitations/code/look` | `UseCode` | `LookedUp` | What the code is for: `{ invitation }`, or `{ invitation: null }` when it isn't right or has ended. Works signed out, so an invite link can show the trip before Sign Up. Found and not-found take similar time. Signed out: 10 a minute and 50 an hour per network. Signed in: 60 a minute and 200 an hour per person. Over that, 429 with `Retry-After`. 1,000 failed lookups an hour from everyone, then misses are 429 too; a right code still opens. 20 wrong ones a day per person (when logged in) and 100 per network, then 422 |
 | `POST /invitations/code/join` | `UseCode` | 204 | Needs an account. Counts wrong codes together with the one above. The body is only the code: a trip id without it is refused. Locks the host, then the trip, then the joiner |
 | `POST /itineraries` | `CreateItinerary` | 201 `FullItinerary` | Empty, or with a whole trip; `open` makes it the current one |
 | `GET /itineraries/:id` | | `FullItinerary` | |

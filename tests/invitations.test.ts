@@ -1,8 +1,9 @@
 /** Planning together: who can invite, who can join, and what that opens. */
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { beforeAll, beforeEach, expect, test } from "vitest"
-import { FIRST_DISPLAY, LIMITS, type FoundPerson, type InvitationList, type ItineraryVersion, type JoinCode, type MemberList } from "../shared/api.js"
-import { joinCode, presence, user } from "../server/db/schema.js"
+import { FIRST_DISPLAY, LIMITS, type FoundPerson, type InvitationList, type ItineraryVersion, type JoinCode, type LookedUp, type MemberList } from "../shared/api.js"
+import { LOOK_FAILED_HOUR, LOOK_MINUTE, LOOK_MS } from "../server/routes/invitations.js"
+import { joinCode, presence, usage, user } from "../server/db/schema.js"
 import { aCategory, aPlace, browser, contents, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, PASSWORD, PNG, read, refused, signUp, uid, type Person, type TestApp } from "./helpers.js"
 
 let t: TestApp
@@ -259,7 +260,7 @@ const joinWith = (who: Person, code: string) => who.post("/invitations/code/join
 test("someone signed out can look at a code, and still can't join or open the trip", async () => {
   const { code } = await codeOf(host)
   const visitor = browser(t)
-  expect(await ok(visitor.post("/invitations/code/look", { code }))).toMatchObject({ id, name: "Trip", people: [{ name: "Test person" }] })
+  expect(await ok<LookedUp>(visitor.post("/invitations/code/look", { code }))).toMatchObject({ invitation: { id, name: "Trip", people: [{ name: "Test person" }] } })
   await refused(visitor.post("/invitations/code/join", { code }), 401)
   await refused(visitor.get(`/itineraries/${id}`), 401)
   await refused(visitor.post("/invitations/code/join", { itineraryId: id }), 401)
@@ -277,7 +278,7 @@ test("a code lets someone in who wasn't invited", async () => {
   expect(new Date(endsAt).getTime() - Date.now()).toBeLessThanOrEqual(86_400_000)
   expect((await codeOf(host)).code).toBe(code) // the same one, which may be shared already
   expect((await list(host)).itineraries[0].role).toBe("host")
-  expect(await ok(look(guest, code.toLowerCase()))).toMatchObject({ id, name: "Trip", people: [{ name: "Test person" }] })
+  expect(await ok<LookedUp>(look(guest, code.toLowerCase()))).toMatchObject({ invitation: { id, name: "Trip", people: [{ name: "Test person" }] } })
   await refused(guest.get(`/itineraries/${id}`), 404) // looking isn't joining
   await gone(joinWith(guest, code))
   await gone(joinWith(guest, code))
@@ -301,9 +302,9 @@ test("only the host gets the code", async () => {
 test("a code that ended doesn't work, and makes place for another", async () => {
   const { code } = await codeOf(host)
   await t.db.update(joinCode).set({ endsAt: new Date(Date.now() - 1000) }).where(eq(joinCode.itineraryId, id))
-  await refused(look(guest, code), 404)
+  expect(await ok<LookedUp>(look(guest, code))).toEqual({ invitation: null })
   await refused(joinWith(guest, code), 404)
-  expect(await (await look(guest, code)).json()).toMatchObject({ error: { message: "This invite has expired or was taken back." } })
+  expect(await ok<LookedUp>(look(guest, code))).toEqual({ invitation: null })
   expect((await list(host)).itineraries[0].role).toBeUndefined()
   expect((await codeOf(host)).code).not.toBe(code)
 })
@@ -318,8 +319,52 @@ test("guessing codes stops soon, also many at once, and right ones don't count",
   const { code } = await codeOf(host)
   for (let i = 0; i < 25; i++) await ok(look(guest, code))
   const answers = await Promise.all(Array.from({ length: 30 }, () => look(guest, "000000")))
-  expect(answers.filter((a) => a.status === 404)).toHaveLength(20)
+  expect(answers.filter((a) => a.status === 200)).toHaveLength(20)
+  expect(await Promise.all(answers.filter((a) => a.status === 200).map((a) => a.json()))).toEqual(Array.from({ length: 20 }, () => ({ invitation: null })))
   // Not even with the right one, or they could go on.
   await refused(look(guest, code), 422)
   await refused(joinWith(guest, code), 422)
+})
+
+test("signed-out lookups stop at the minute limit, with Retry-After, and another network still can", async () => {
+  const { code } = await codeOf(host)
+  const visitor = browser(t)
+  for (let i = 0; i < LOOK_MINUTE; i++) expect(await ok<LookedUp>(visitor.post("/invitations/code/look", { code }))).toMatchObject({ invitation: { id } })
+  const blocked = await visitor.post("/invitations/code/look", { code })
+  await refused(blocked, 429)
+  expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThan(0)
+  expect(await ok<LookedUp>(browser(t).post("/invitations/code/look", { code }))).toMatchObject({ invitation: { id } })
+})
+
+test("signed-in lookups are limited per person, more generously than signed-out ones", async () => {
+  const { code } = await codeOf(host)
+  for (let i = 0; i < LOOK_MINUTE + 1; i++) expect(await ok<LookedUp>(look(guest, code))).toMatchObject({ invitation: { id } })
+})
+
+test("found and missing lookups have the same shape and similar timing", async () => {
+  const { code } = await codeOf(host)
+  const visitor = browser(t)
+  const foundAt = Date.now()
+  const found = await ok<LookedUp>(visitor.post("/invitations/code/look", { code }))
+  const foundMs = Date.now() - foundAt
+  const missedAt = Date.now()
+  const missed = await ok<LookedUp>(visitor.post("/invitations/code/look", { code: "000000" }))
+  const missedMs = Date.now() - missedAt
+  expect(Object.keys(found)).toEqual(["invitation"])
+  expect(Object.keys(missed)).toEqual(["invitation"])
+  expect(found.invitation).toMatchObject({ id })
+  expect(missed).toEqual({ invitation: null })
+  expect(foundMs).toBeGreaterThanOrEqual(LOOK_MS - 5)
+  expect(missedMs).toBeGreaterThanOrEqual(LOOK_MS - 5)
+  expect(Math.abs(foundMs - missedMs)).toBeLessThan(150)
+})
+
+test("only failed lookups fill the global ceiling, and a real invite still opens", async () => {
+  const { code } = await codeOf(host)
+  const hour = new Date().toISOString().slice(0, 13)
+  await t.db.insert(usage).values({ key: "join-look-failed", period: hour, count: LOOK_FAILED_HOUR }).onConflictDoUpdate({ target: [usage.key, usage.period], set: { count: LOOK_FAILED_HOUR, at: sql`now()` } })
+  const visitor = browser(t)
+  await refused(visitor.post("/invitations/code/look", { code: "000000" }), 429)
+  expect(await ok<LookedUp>(visitor.post("/invitations/code/look", { code }))).toMatchObject({ invitation: { id } })
+  await t.db.delete(usage).where(eq(usage.key, "join-look-failed"))
 })

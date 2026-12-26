@@ -301,6 +301,10 @@ async function takeInvite() {
     return invite.id
   } catch (e) {
     if (e instanceof ApiRequestError && e.status === 0) return null // still kept, tried again next time
+    if (e instanceof ApiRequestError && e.status === 429) {
+      toast.error(t("Couldn't join the itinerary"), { description: t("Too many invite lookups right now. You can still continue, and we'll try the invite again afterwards.") })
+      return null
+    }
     keepInvite(null)
     dropInviteFromPage()
     toast.error(t("Couldn't join the itinerary"), { description: errorText(e) })

@@ -138,6 +138,9 @@ async function catchUp(db: Db, userId: string) {
 /** Where to count what one network does. Undefined when the address isn't known, as in development. */
 export const networkCounter = (what: string, ip: string) => (ip ? { key: `${what}:${scrambled("network", network(ip))}`, period: today() } : undefined)
 
+/** The same network, counted for a minute or an hour. Unknown addresses share one counter, so they aren't unlimited. */
+export const networkCounterAt = (what: string, ip: string, period: string) => ({ key: `${what}:${ip ? scrambled("network", network(ip)) : "unknown"}`, period })
+
 /** One home or phone gets a whole block of IPv6 addresses, so only its first half counts. */
 function network(ip: string) {
   if (!ip.includes(":") || ip.includes(".")) return ip

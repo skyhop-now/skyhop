@@ -11,14 +11,17 @@ export type Deps = { db: Db; auth: Auth }
 /** `user` is set on every route behind `requireUser`, and on a public route only when someone is logged in. */
 export type Env = { Variables: Deps & { user: User } }
 
-const STATUS = { bad_request: 400, unauthorized: 401, plan_required: 402, forbidden: 403, unconfirmed: 403, not_found: 404, conflict: 409, too_large: 413, limit_reached: 422, unavailable: 503, internal: 500 } as const
+const STATUS = { bad_request: 400, unauthorized: 401, plan_required: 402, forbidden: 403, unconfirmed: 403, not_found: 404, conflict: 409, too_large: 413, limit_reached: 422, too_many: 429, unavailable: 503, internal: 500 } as const
 
 /** Throw this from any route; `message` is shown to people. */
 export class ApiFailure extends HTTPException {
   readonly code: ErrorCode
-  constructor(code: ErrorCode, message: string) {
+  /** Seconds until they may try again, sent as Retry-After. */
+  readonly retryAfter?: number
+  constructor(code: ErrorCode, message: string, retryAfter?: number) {
     super(STATUS[code], { message })
     this.code = code
+    this.retryAfter = retryAfter
   }
 }
 
