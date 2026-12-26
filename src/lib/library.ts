@@ -7,14 +7,14 @@ import { acceptInvitation, ApiRequestError, createItinerary as sendItinerary, er
 import { applyChange, cleanItineraryName, downloadItinerary, newItinerary, toTrip, type Itinerary } from "./itinerary"
 import { defaultName, getLang, msg, setLang, t, type Lang } from "./i18n"
 import { lookAgain } from "./presence"
-import { PLAN_NAMES } from "./plans"
+import { PLAN_NAMES, seePlans } from "./plans"
 import { goPay, planAfterPolar } from "./purchase"
 import { keepStarter, keptStarter, setWelcome, STARTERS } from "./starter"
 import { count } from "./metrics"
-import { holdOutbox, moveWaiting, openOutbox, USER_KEY, type Change, type Entry, type Outbox } from "./sync"
+import { moveHeld, openOutbox, USER_KEY, type Change, type Entry, type Outbox } from "./sync"
 
 /** `name` is null until it's given one. */
-type Item = { id: string; name: string | null; placeCount: number; /** Only when others are in it or invited. */ role?: "host" | "guest" }
+type Item = { id: string; name: string | null; placeCount: number; /** Only when others are in it or invited. */ role?: "host" | "guest"; /** Its host's plan doesn't keep it: the server refuses changes. */ readOnly?: true }
 
 /** Every itinerary in the account, in the order they were made, and which one is open here. */
 export type Library = { currentId: string; items: Item[] }
@@ -31,10 +31,8 @@ type Data = {
 }
 
 let data: Data | null = null
-/** Changes to trips. On a plan that doesn't save they stay in this tab. */
+/** Changes to trips and settings, on their way to the server. */
 let box: Outbox
-/** Changes to settings, which every plan saves. Otherwise the same one. */
-let prefs: Outbox
 const listeners = new Set<() => void>()
 const listen = (changed: () => void) => {
   listeners.add(changed)
@@ -62,6 +60,18 @@ export const nameOf = ({ currentId, items }: Library) => nameOr(items.find((i) =
 /** Someone else's, which they joined. */
 export const isHost = ({ currentId, items }: Library) => items.find((i) => i.id === currentId)?.role === "host"
 export const isGuest = ({ currentId, items }: Library) => items.find((i) => i.id === currentId)?.role === "guest"
+/** The open one can be read and deleted, not changed: their plan, or its host's, doesn't keep it. */
+export const isReadOnly = ({ currentId, items }: Library) => items.find((i) => i.id === currentId)?.readOnly === true
+
+/** Those they joined don't count towards how many their plan keeps. */
+const ownCount = (items: Item[]) => items.filter((i) => i.role !== "guest").length
+const isFull = (items: Item[]) => ownCount(items) >= Math.min(data!.access.trips, LIMITS.itineraries) || items.length >= LIMITS.itineraries
+/** Starting a new one only gives a blank one of their own a name, which always works. */
+const reusesOpen = () => isBlank(data!.trip) && !data!.library.items.some((i) => i.id === data!.trip.id && (i.role || i.readOnly))
+/** Whether "New Itinerary" would work. The server decides: this is for saying so first. */
+export const canCreate = () => !isFull(data!.library.items) || reusesOpen()
+/** Their plan keeps fewer trips than the most there can be. */
+export const isOnSmallPlan = () => data!.access.trips < LIMITS.itineraries
 
 /** What the sidebar is headed: the open itinerary's name, or an invitation when starting fresh. */
 export function titleOf(library: Library, isEmpty: boolean) {
@@ -130,7 +140,7 @@ async function fetchTrip(id: string): Promise<FullItinerary> {
   return changes.reduce(applyChange, base)
 }
 
-const toItem = ({ id, name, placeCount, role }: ItinerarySummary): Item => ({ id, name, placeCount, ...(role && { role }) })
+const toItem = ({ id, name, placeCount, role, readOnly }: ItinerarySummary): Item => ({ id, name, placeCount, ...(role && { role }), ...(readOnly && { readOnly }) })
 
 function applyToItems(items: Item[], { method, path, body }: Change): Item[] {
   const [, root, id, inside] = path.split("/")
@@ -203,7 +213,9 @@ const DROPPED_KEY = "skyhop:dropped"
 function openBox(userId: string) {
   return openOutbox(userId, {
     onDrop: ({ id }, error) => {
-      toast.error(t("Couldn't save a change"), { id: "not-saved", description: errorText(error) })
+      // What their plan doesn't allow comes with the way to one that does.
+      const plans = error instanceof ApiRequestError && error.code === "plan_required" && !isGuest(data?.library ?? { currentId: "", items: [] })
+      toast.error(t("Couldn't save a change"), { id: "not-saved", description: errorText(error), ...(plans && { action: { label: t("See Plans"), onClick: seePlans } }) })
       try {
         localStorage.setItem(DROPPED_KEY, id) // it may have been another tab's
       } catch {
@@ -212,8 +224,6 @@ function openBox(userId: string) {
       void reload()
     },
     onSignedOut: leave,
-    // Starting over keeps what's waiting in this tab, and says so.
-    onPlanEnded: () => location.reload(),
     onTrouble: (stuck) => {
       if (!stuck) return void toast.dismiss("offline")
       const description = t(box.unsaved ? "Keep this page open: some changes don't fit in this browser's storage." : "Your changes are kept on this device and saved once you're back.")
@@ -235,33 +245,30 @@ async function begin() {
   } catch {
     localStorage.removeItem(USER_KEY) // full: better no name than the wrong one
   }
-  // Before anything is kept anywhere: a new plan may save trips.
   await goPay().catch((e: unknown) => void toast.error(t("Couldn't open the payment page"), { description: errorText(e) }))
   const polar = await planAfterPolar(me.access)
   const access = polar && polar !== "waiting" ? polar.access : me.access
   if (polar === "waiting") toast.info(t("Your payment is on its way"), { description: t("Your plan starts as soon as it arrives. This can take a few minutes.") })
   else if (polar?.isNew && access.plan && access.plan !== "free") toast.success(t("You're on {plan}", { plan: t(PLAN_NAMES[access.plan]) }))
-  moveWaiting(userId, access.saves)
-  prefs = openBox(userId)
-  box = access.saves ? prefs : holdOutbox(userId)
-  let settings = prefs.pending().reduce((s, { path, body }) => (path === "/me/settings" ? { ...s, ...(body as Partial<Settings>) } : s), me.settings)
+  // From when Free kept trips in the tab only: one that was open through the update is saved now.
+  moveHeld(userId)
+  box = openBox(userId)
+  let settings = box.pending().reduce((s, { path, body }) => (path === "/me/settings" ? { ...s, ...(body as Partial<Settings>) } : s), me.settings)
   // Usually there's nothing to send. When there is, what's loaded next should have it.
-  await prefs.settle(4000)
+  await box.settle(4000)
   // One tab at a time, or two would each make a first itinerary.
   let listed: Awaited<ReturnType<typeof readList>> | undefined
   const prepare = async () => {
-    // What was kept here from before accounts waits until it can be saved.
-    if (access.saves) settings = await signedIn(() => moveIn(userId, settings))
+    settings = await signedIn(() => moveIn(userId, settings))
     // The account's choice wins over this browser's.
     if (settings.language) setLang(settings.language)
     listed = await readList()
     const [list, changes] = listed
     const items = changes.reduce(applyToItems, list.itineraries.map(toItem))
-    if (await openStarter(items)) return void (listed = await readList())
+    if (await openStarter(items, access)) return void (listed = await readList())
     if (items.length) return
     const first = { id: crypto.randomUUID(), name: null }
-    if (access.saves) await signedIn(() => sendItinerary(first))
-    else box.add({ method: "POST", path: "/itineraries", body: first })
+    await signedIn(() => sendItinerary(first))
     listed = await readList()
   }
   await (navigator.locks ? navigator.locks.request(`skyhop:start:${userId}`, prepare) : prepare())
@@ -269,13 +276,19 @@ async function begin() {
 }
 
 /** Opens the trip to the place they picked on the landing page: a new one, or the one they already got for it. */
-async function openStarter(items: Item[]) {
+async function openStarter(items: Item[], access: Access) {
   const to = keptStarter()
   if (!to) return false
   const name = t(STARTERS[to])
   const had = items.find((i) => i.name === name)
-  // With no room for another, they get what they had open.
-  if (!had && items.length >= LIMITS.itineraries) return keepStarter(null), false
+  const own = items.filter((i) => i.role !== "guest")
+  if (!had && (own.length >= access.trips || items.length >= LIMITS.itineraries)) {
+    // On a plan that keeps one, it takes the place of the one they never used.
+    const only = own.length === 1 && !own[0].role && !own[0].readOnly ? await fetchTrip(own[0].id).catch(() => null) : null
+    // With no room for another, they get what they had open.
+    if (access.trips > 1 || !only || !isBlank(only)) return keepStarter(null), false
+    box.add({ method: "DELETE", path: `/itineraries/${only.id}` })
+  }
   if (had) box.add({ method: "PATCH", path: "/me/settings", body: { currentItineraryId: had.id } })
   else {
     const { starterTrip } = await import("./starter-trips")
@@ -290,10 +303,11 @@ async function openStarter(items: Item[]) {
 export async function refreshAccess() {
   if (!data?.access.plan) return
   const me = await getMe().catch(() => null) // offline: next time
-  if (!me || !data || me.user.id !== prefs.userId) return
-  // Their trips are kept somewhere else now. Starting over moves what's in this tab.
-  if (me.access.saves !== data.access.saves) return location.reload()
+  if (!me || !data || me.user.id !== box.userId) return
+  const moved = me.access.plan !== data.access.plan
   set({ access: me.access })
+  // Which trips can be changed goes by the plan.
+  if (moved) void refresh()
 }
 
 let refreshing = false
@@ -302,8 +316,6 @@ let roleChanges = 0
 /** Catches up with other tabs and devices, unless something here still has to be saved. */
 export async function refresh() {
   if (!data || refreshing) return
-  // There's nothing newer than what's in this tab, but they may have got a plan that saves.
-  if (box !== prefs) return refreshAccess()
   if (box.busy) return
   refreshing = true
   try {
@@ -332,7 +344,7 @@ export async function refresh() {
 /** Shows what others changed in the open itinerary, if anything. False when the server can't be reached. */
 export async function catchUp(id: string) {
   // Their own changes go first: catching up would only have to put them back on top.
-  if (!data || box !== prefs || box.busy || refreshing || data.trip.id !== id) return true
+  if (!data || box.busy || refreshing || data.trip.id !== id) return true
   try {
     const { updatedAt } = await getVersion(id)
     if (data.trip.id === id && data.trip.updatedAt !== updatedAt) {
@@ -393,7 +405,7 @@ export function setDisplay(display: Partial<Display>) {
 export function saveSettings(patch: z.input<typeof UpdateSettings>) {
   if (!data) return
   set({ settings: { ...data.settings, ...patch } })
-  prefs.later({ method: "PATCH", path: "/me/settings", body: patch })
+  box.later({ method: "PATCH", path: "/me/settings", body: patch })
 }
 
 /** Changes the language, here right away and in the account. */
@@ -429,7 +441,7 @@ export async function joinItinerary(id: string, code?: string) {
 /** Invites someone to the open itinerary. It has to be saved first: it may have been made just now. */
 export async function inviteTo(whom: Whom) {
   const { id } = data!.trip
-  if (box === prefs) await box.settle(4000)
+  await box.settle(4000)
   await sendInvitation(id, whom)
   becomeGroup(id)
 }
@@ -437,7 +449,7 @@ export async function inviteTo(whom: Whom) {
 /** The code for joining the open itinerary. */
 export async function getCode() {
   const { id } = data!.trip
-  if (box === prefs) await box.settle(4000)
+  await box.settle(4000)
   const { code } = await makeCode(id)
   becomeGroup(id)
   return code
@@ -465,6 +477,8 @@ export async function stopSharing() {
 /** Opens a new itinerary. A blank one it leaves behind is deleted. */
 export function createItinerary(name: string | null) {
   const { trip: left, library } = data!
+  // With no room for another, the blank one that's open is the new one.
+  if (isFull(library.items) && reusesOpen()) return void (name && renameItinerary(name))
   // One that others are in is theirs too.
   const isShared = library.items.some((i) => i.id === left.id && i.role)
   openNew(name)
@@ -481,15 +495,13 @@ async function dropBlank(id: string) {
 function forget(id: string) {
   const gone: Change = { method: "DELETE", path: `/itineraries/${id}` }
   box.add(gone)
-  // One that was saved before can always be deleted for good.
-  if (box !== prefs) prefs.add(gone)
   const { library } = data!
   set({ library: { ...library, items: library.items.filter((i) => i.id !== id) } })
 }
 
 function openNew(name: string | null) {
   // Refused now rather than by the server, after places were added to it.
-  if (data!.library.items.length >= LIMITS.itineraries) throw new Error(t("You can have up to {n} itineraries.", { n: LIMITS.itineraries }))
+  if (isFull(data!.library.items)) throw new Error(isOnSmallPlan() ? t("Free keeps one itinerary. Get Plus or Premium for more.") : t("You can have up to {n} itineraries.", { n: LIMITS.itineraries }))
   turn++
   const body = { id: crypto.randomUUID(), name: cleanItineraryName(name), open: true }
   box.add({ method: "POST", path: "/itineraries", body })
@@ -515,10 +527,12 @@ export async function deleteItinerary() {
     const trip = await fetchTrip(next.id)
     if (mine !== turn) return false
     show(trip, data!.library.items)
+    forget(currentId)
   } else {
+    // First, as a plan that keeps one has no room for the new one before that.
+    forget(currentId)
     openNew(null)
   }
-  forget(currentId)
   return true
 }
 

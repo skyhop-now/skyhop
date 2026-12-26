@@ -1,9 +1,8 @@
-import { and, eq, gt, isNotNull, isNull, lt, or } from "drizzle-orm"
-import { createMiddleware } from "hono/factory"
-import type { Access, Plan } from "../shared/api.js"
-import type { Db } from "./db/client.js"
-import { subscription, user } from "./db/schema.js"
-import { ApiFailure, type Env } from "./http.js"
+import { and, asc, eq, gt, isNotNull, isNull, lt, or } from "drizzle-orm"
+import { LIMITS, type Access, type Plan } from "../shared/api.js"
+import type { Db, Tx } from "./db/client.js"
+import { itinerary, subscription, user } from "./db/schema.js"
+import { ApiFailure } from "./http.js"
 import { count } from "./metrics.js"
 import { canPay, paidBy } from "./polar.js"
 import { lockUser } from "./session.js"
@@ -13,14 +12,25 @@ import { countOf, countOne, inbox, scrambled, today, uncountOne } from "./usage.
  * What each plan allows. The server decides it for every request from its own tables: nothing the browser sends has a say,
  * and what the app hides or shows is only a courtesy. Prices and promises are in src/landing/pricing.tsx.
  */
-const PLANS: Record<Plan, { saves: boolean; /** Hears about others' changes at once, not by asking. A host's also counts for those in their trip. */ live: boolean; /** Questions for Sky. Null: as many as they like. */ sky: { max: number; per: "once" | "month" } | null }> = {
-  free: { saves: false, live: false, sky: { max: 1, per: "once" } },
-  plus: { saves: true, live: false, sky: { max: 100, per: "month" } },
-  premium: { saves: true, live: true, sky: null },
+type Rules = {
+  /** Trips of their own that they can add to and change. Those they joined as a guest don't count. */
+  trips: number
+  /** People in a trip they host, themselves and those invited included. 0: they can't host, only join. */
+  people: number
+  /** Hears about others' changes at once, not by asking. A host's also counts for everyone in their trip. */
+  live: boolean
+  /** Questions for Sky. Null: as many as they like. */
+  sky: { max: number; per: "once" | "day" | "month" } | null
 }
 
-/** Until the plans start, everyone can save and ask this much. */
-const BEFORE = { saves: true, live: false, sky: { max: 30, per: "day" } } as const
+const PLANS: Record<Plan, Rules> = {
+  free: { trips: 1, people: 0, live: false, sky: { max: 1, per: "once" } },
+  plus: { trips: LIMITS.itineraries, people: LIMITS.people, live: false, sky: { max: 100, per: "month" } },
+  premium: { trips: LIMITS.itineraries, people: LIMITS.peoplePremium, live: true, sky: null },
+}
+
+/** Until the plans start, everyone can save, host and ask this much. */
+const BEFORE: Rules = { trips: LIMITS.itineraries, people: LIMITS.people, live: false, sky: { max: 30, per: "day" } }
 /** For every plan, also Premium. Nobody types this fast: it stops programs, which would cost a lot very quickly. */
 const PER_HOUR = 60
 /** The same for a whole day, far more than planning a trip takes. */
@@ -32,7 +42,11 @@ const PER_NETWORK_BEFORE = 60
 /** Questions in a day from everyone who doesn't pay, together. Each costs us about 5 cents, or a few times that when it's as long as sky.ts allows, and new accounts and networks are easy to get. */
 const UNPAID_PER_DAY = 200
 
-const NO_SAVING = "Your plan doesn't save trips. Get Plus or Premium to keep this one."
+const ONE_TRIP = "Free keeps one itinerary. Get Plus or Premium for more."
+const NOT_THIS_ONE = "Free keeps one itinerary, your oldest. Get Plus or Premium to change this one."
+const HOST_NOT_THIS_ONE = "This itinerary can't be changed until its host gets Plus or Premium."
+const NO_HOSTING = "Get Plus or Premium to invite people to your itinerary."
+const HOST_FULL = "This itinerary's host can't add anyone right now."
 const TRIED = "You've used your free try with Sky. Get Plus or Premium to keep asking."
 const MONTH_USED = "You've reached this month's limit for Sky. It starts again next month, and Premium has no limit."
 const DAY_USED = "That's a lot of questions for one day. Try again tomorrow."
@@ -52,7 +66,7 @@ const LATE_MS = 3 * 86_400_000
 type Has = { plan: Plan; endsAt: Date | null; renewsAt: Date | null; paid: boolean }
 
 /** Without a row, or once it has ended, someone is on Free. */
-async function planOf(db: Db, userId: string): Promise<Has> {
+async function planOf(db: Db | Tx, userId: string): Promise<Has> {
   const [found] = await db
     .select({ plan: subscription.plan, endsAt: subscription.endsAt, renewsAt: subscription.renewsAt, polarId: subscription.polarId })
     .from(subscription)
@@ -134,7 +148,7 @@ function skyCounter(who: Person, per: "once" | "day" | "month") {
   return { key: `sky:${who.id}`, period: per === "day" ? today() : today().slice(0, 7), userId: who.id }
 }
 
-async function rulesFor(db: Db, userId: string) {
+async function rulesFor(db: Db | Tx, userId: string) {
   if (!plansOn()) return { plan: null, endsAt: null, renewsAt: null, paid: false, ...BEFORE }
   const has = await planOf(db, userId)
   return { ...has, ...PLANS[has.plan] }
@@ -143,37 +157,66 @@ async function rulesFor(db: Db, userId: string) {
 /** What the app shows. It's worked out again for each request that needs it. */
 export async function accessOf(db: Db, who: Person): Promise<Access> {
   await catchUp(db, who.id)
-  const { plan, endsAt, renewsAt, paid, saves, sky } = await rulesFor(db, who.id)
+  const { plan, endsAt, renewsAt, paid, trips, people, sky } = await rulesFor(db, who.id)
   return {
     plan,
     endsAt: endsAt?.toISOString() ?? null,
     renewsAt: renewsAt?.toISOString() ?? null,
     paid,
-    saves,
+    trips,
+    people,
     sky: sky && { max: sky.max, per: sky.per, left: Math.max(0, sky.max - (await countOf(db, skyCounter(who, sky.per)))) },
   }
 }
 
 /**
  * Whether they hear about others' changes to this host's trip at once. On Premium they do, in any trip. A Premium host
- * also gives it to everyone in the trip who pays for a plan, but not to someone whose plan ended.
+ * also gives it to everyone in the trip, whatever their own plan.
  */
 export async function hearsAtOnce(db: Db, userId: string, hostId: string) {
-  const own = await rulesFor(db, userId)
-  if (own.live || userId === hostId) return own.live
-  return own.saves && (await rulesFor(db, hostId)).live
+  if ((await rulesFor(db, userId)).live) return true
+  return userId !== hostId && (await rulesFor(db, hostId)).live
 }
 
 /**
- * Lets only plans that save change trips. Reading and deleting whole ones always works, so nobody loses what they saved
- * before their plan ended. So does declining an invitation, which would otherwise stay for good, and a host who stops sharing. Everything else is refused, also what's added here later.
+ * Which of a host's trips can be changed, by the host and by its guests: as many as the host's plan keeps, the oldest
+ * first. Null: all of them. The others can only be read and deleted, so nobody loses what they saved before their plan ended.
  */
-export const requireSaving = createMiddleware<Env>(async (c, next) => {
-  const { method, path } = c.req
-  const isAllowed = method === "GET" || method === "HEAD" || (method === "DELETE" && /^\/api\/(itineraries\/[^/]+(\/people)?|invitations\/[^/]+)$/.test(path))
-  if (!isAllowed && !(await rulesFor(c.var.db, c.var.user.id)).saves) throw new ApiFailure("plan_required", NO_SAVING)
-  await next()
-})
+export async function changeable(tx: Db | Tx, hostId: string): Promise<Set<string> | null> {
+  const { trips } = await rulesFor(tx, hostId)
+  if (trips >= LIMITS.itineraries) return null
+  const oldest = await tx.select({ id: itinerary.id }).from(itinerary).where(eq(itinerary.userId, hostId)).orderBy(asc(itinerary.createdAt), asc(itinerary.id)).limit(trips)
+  return new Set(oldest.map((i) => i.id))
+}
+
+/** Refuses a change to a trip that the host's plan doesn't keep. Everything that changes a trip must ask this first. */
+export async function needChangeable(tx: Tx, hostId: string, itineraryId: string, userId: string) {
+  const kept = await changeable(tx, hostId)
+  if (kept && !kept.has(itineraryId)) throw new ApiFailure("plan_required", userId === hostId ? NOT_THIS_ONE : HOST_NOT_THIS_ONE)
+}
+
+/** Refuses another trip of their own when their plan keeps no more. `used` is how many they have. */
+export async function needRoomForTrip(tx: Tx, userId: string, used: number) {
+  const { trips } = await rulesFor(tx, userId)
+  if (used < trips) return
+  throw new ApiFailure("limit_reached", trips < LIMITS.itineraries ? ONE_TRIP : `You can have up to ${LIMITS.itineraries} itineraries.`)
+}
+
+/** Only Plus and Premium invite people and make codes. Joining someone else's trip is for everyone. */
+export async function needHosting(tx: Db | Tx, userId: string) {
+  if ((await rulesFor(tx, userId)).people === 0) throw new ApiFailure("plan_required", NO_HOSTING)
+}
+
+/**
+ * Refuses one more person in a host's trip than the host's plan has places for. `used` is everyone invited or in it,
+ * without the host. Someone who was invited has a place already, but only gets in while the trip isn't over the limit,
+ * as after its host went from Premium to Plus, or to Free.
+ */
+export async function needPlaceWith(tx: Tx, hostId: string, used: number, isInvited: boolean) {
+  const { people } = await rulesFor(tx, hostId)
+  if (people === 0) throw new ApiFailure("limit_reached", HOST_FULL)
+  if (used + 1 + Number(!isInvited) > people) throw new ApiFailure("limit_reached", `Up to ${people} people can plan this itinerary together.`)
+}
 
 /** Counts a question for Sky, or refuses it. Gives back how to undo that, for when Sky couldn't answer, and their plan. */
 export async function spendQuestion(db: Db, who: Person, ip: string): Promise<{ giveBack: () => Promise<void>; plan: Plan | null }> {

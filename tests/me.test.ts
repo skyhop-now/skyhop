@@ -77,7 +77,7 @@ describe("profile", () => {
     expect(await getMe()).toEqual({
       user: { id: "ann", name: "ann", email: "ann@example.com", image: null, publicId: expect.stringMatching(/^[\dA-F]{8}$/) },
       settings: { currentItineraryId: null, sidebarWidth: null, routeBikes: true, stayFilters: null, language: null },
-      access: { plan: null, endsAt: null, renewsAt: null, paid: false, saves: true, sky: { max: 30, left: 30, per: "day" } },
+      access: { plan: null, endsAt: null, renewsAt: null, paid: false, trips: 100, people: 5, sky: { max: 30, left: 30, per: "day" } },
       code: null,
     })
   })

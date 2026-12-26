@@ -19,7 +19,7 @@ class FakeStorage {
   }
 }
 
-const ACCESS: Access = { plan: null, endsAt: null, renewsAt: null, paid: false, saves: true, sky: { max: 30, left: 30, per: "day" } }
+const ACCESS: Access = { plan: null, endsAt: null, renewsAt: null, paid: false, trips: 100, people: 5, sky: { max: 30, left: 30, per: "day" } }
 
 type Change = { method: string; path: string; body?: unknown }
 type Sent = Change[]
@@ -521,7 +521,7 @@ describe("with an account", () => {
   const summary = ({ id, name, places, days, createdAt, updatedAt }: FullItinerary) => ({ id, name, placeCount: places.length, dayCount: days.length, createdAt, updatedAt })
 
   /** Loads the planner's data from a server with these itineraries. The first is open. */
-  async function open(trips: FullItinerary[], language: Settings["language"] = null, slow = false, access = ACCESS) {
+  async function open(trips: FullItinerary[], language: Settings["language"] = null, slow = false, access = ACCESS, more: object[] = []) {
     const sent: Change[] = []
     const settings: Settings = { currentItineraryId: trips[0].id, sidebarWidth: null, routeBikes: true, stayFilters: null, language }
     vi.stubGlobal("fetch", async (url: string, { method, body }: { method: string; body?: string }) => {
@@ -531,11 +531,13 @@ describe("with an account", () => {
         sent.push(change)
         if (slow) await new Promise((done) => setTimeout(done, 300))
         // Like the real one, it has a trip that was sent along from then on.
-        if (method === "POST" && change.body.trip) trips.push(blank(change.body.id, { name: change.body.name, ...change.body.trip }))
+        if (method === "POST" && path === "/itineraries" && !trips.some((t) => t.id === change.body.id)) trips.push(blank(change.body.id, { name: change.body.name, ...change.body.trip }))
+        const gone = method === "DELETE" ? trips.findIndex((t) => path === `/itineraries/${t.id}`) : -1
+        if (gone >= 0) trips.splice(gone, 1)
         return Response.json({})
       }
       if (path === "/me") return Response.json({ user: { id: "u1", name: "A", email: "a@example.com", image: null }, settings, access })
-      if (path === "/itineraries") return Response.json({ currentId: trips[0].id, itineraries: trips.map(summary) })
+      if (path === "/itineraries") return Response.json({ currentId: trips[0]?.id ?? null, itineraries: [...trips.map(summary), ...more] })
       const asked = trips.find((t) => path === `/itineraries/${t.id}/version`)
       if (asked) return Response.json({ updatedAt: asked.updatedAt })
       const found = trips.find((t) => path === `/itineraries/${t.id}`)
@@ -549,83 +551,107 @@ describe("with an account", () => {
   }
   const lines = (sent: Sent) => sent.map((c) => `${c.method} ${c.path}`)
 
-  const FREE: Access = { plan: "free", endsAt: null, renewsAt: null, paid: false, saves: false, sky: { max: 1, left: 1, per: "once" } }
+  const FREE: Access = { plan: "free", endsAt: null, renewsAt: null, paid: false, trips: 1, people: 0, sky: { max: 1, left: 1, per: "once" } }
+  const outboxKeys = () => [...Array(localStorage.length)].map((_, i) => localStorage.key(i)).filter((k) => k?.startsWith("skyhop:outbox"))
 
-  test("on Free, trips stay in this tab, and everything is saved after an upgrade", async () => {
-    const saved = [blank("a", { name: "Saved before" })]
-    const { library, sent, done } = await open(saved, null, false, FREE)
-    library.createItinerary("Japan")
-    const { currentId } = library.getLibrary()
+  test("on Free, the trip is sent to the server like on any plan", async () => {
+    const { library, sent, done } = await open([blank("a")], null, false, FREE)
     library.change("POST", "/days", { id: "d", name: "Day 1", date: "" })
-    library.saveSettings({ routeBikes: false })
-    await done(1)
-    // Only the setting went out.
-    expect(sent).toEqual([at("/me/settings", { routeBikes: false })])
-    expect([...Array(localStorage.length)].map((_, i) => localStorage.key(i)).filter((k) => k?.startsWith("skyhop:outbox"))).toEqual([])
-
-    // Nothing of the trip is written down while the page is open.
-    expect(sessionStorage.length).toBe(0)
-
-    // A reload keeps it.
-    const reloaded = async () => {
-      ;(await load("tab-store")).handOff()
-      vi.resetModules()
-    }
-    await reloaded()
-    const again = await open(saved, null, false, FREE)
-    expect(again.library.getTrip()).toMatchObject({ id: currentId, name: "Japan", days: [{ id: "d" }] })
-    expect(again.sent).toEqual([])
-
-    // Then they get Plus.
-    await reloaded()
-    const plus = await open(saved, null, false, { ...FREE, plan: "plus", saves: true })
-    await plus.done(2)
-    expect(lines(plus.sent)).toEqual(["POST /itineraries", `POST /itineraries/${currentId}/days`])
+    library.renameItinerary("Japan")
+    await done(2)
+    expect(lines(sent)).toEqual(["POST /itineraries/a/days", "PATCH /itineraries/a"])
+    expect(outboxKeys()).toEqual([])
     expect(sessionStorage.length).toBe(0)
   })
 
-  test("on Free, nothing comes back after the page was closed, also when the browser reopens the tab", async () => {
-    const { library } = await open([blank("a", { name: "Saved before" })], null, false, FREE)
+  test("on Free, a second trip is refused here first, and a blank one only gets the name", async () => {
+    const { library, sent, done } = await open([blank("a")], null, false, FREE)
+    expect(library.canCreate()).toBe(true)
     library.createItinerary("Japan")
-    const chats = await load("sky-chat")
-    const { currentId } = library.getLibrary()
-    chats.saveChat(currentId, { ...chats.newChat(), turns: [{ id: "q", question: "Where to eat?", files: [], saw: "", sample: false, answer: "Here", spots: [], missing: [], planned: 0, error: "" }] })
-    expect(chats.listChats(currentId)).toHaveLength(1)
-    const written = () => JSON.stringify([localStorage, sessionStorage].map((s) => Array.from({ length: s.length }, (_, i) => s.getItem(s.key(i)!))))
-    expect(written()).not.toMatch(/Japan|Where to eat/)
-
-    // Browsers bring sessionStorage back with a reopened tab.
-    ;(await load("tab-store")).handOff()
-    vi.resetModules()
-    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 })
-    const again = await open([blank("a", { name: "Saved before" })], null, false, FREE)
-    vi.useRealTimers()
-    expect(again.library.getLibrary().items).toMatchObject([{ id: "a" }])
-    expect(written()).not.toMatch(/Japan|Where to eat/)
-  })
-
-  test("on Free, a trip that was saved before can still be deleted for good", async () => {
-    const { library, sent, done } = await open([blank("a", { name: "One" }), blank("b", { name: "Two" })], null, false, FREE)
-    await library.deleteItinerary()
+    expect(library.getLibrary()).toEqual({ currentId: "a", items: [{ id: "a", name: "Japan", placeCount: 0 }] })
     await done(1)
-    expect(lines(sent)).toEqual(["DELETE /itineraries/a"])
-    expect(library.getLibrary().items).toMatchObject([{ id: "b" }])
+    expect(sent).toEqual([at("/itineraries/a", { name: "Japan" })])
+    // Now it's in use.
+    expect(library.canCreate()).toBe(false)
+    expect(library.isOnSmallPlan()).toBe(true)
+    expect(() => library.createItinerary("Korea")).toThrow("Free keeps one itinerary")
+    expect(library.getLibrary().items).toHaveLength(1)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(sent).toHaveLength(1)
   })
 
-  test("when a plan ends, what wasn't sent yet is kept, not dropped", async () => {
-    const { Outbox, moveWaiting } = await load("sync")
+  test("on Free, a trip they joined doesn't take the place of their own", async () => {
+    const joined = { ...summary(blank("g", { name: "Theirs" })), role: "guest" as const }
+    const { library, sent, done } = await open([blank("a", { name: "Mine" })], null, false, { ...FREE, trips: 2 }, [joined])
+    expect(library.canCreate()).toBe(true)
+    library.createItinerary("Korea")
+    await done(1)
+    expect(lines(sent)).toEqual(["POST /itineraries"])
+  })
+
+  test("on Free, deleting the only trip makes room before the fresh one is made", async () => {
+    const { library, sent } = await open([blank("a", { name: "Japan" })], null, false, FREE)
+    expect(await library.deleteItinerary()).toBe(true)
+    const { currentId, items } = library.getLibrary()
+    expect(items).toEqual([{ id: currentId, name: null, placeCount: 0 }])
+    await vi.waitFor(() => expect(lines(sent)).toEqual(["DELETE /itineraries/a", "POST /itineraries"]))
+  })
+
+  test("a trip the server marks as read-only is known as that", async () => {
+    const { library } = await open([blank("a", { name: "Kept" })], null, false, FREE, [{ ...summary(blank("b", { name: "Not kept" })), readOnly: true as const }])
+    expect(library.isReadOnly(library.getLibrary())).toBe(false)
+    expect(library.getLibrary().items).toEqual([{ id: "a", name: "Kept", placeCount: 0 }, { id: "b", name: "Not kept", placeCount: 0, readOnly: true }])
+    expect(library.isReadOnly({ ...library.getLibrary(), currentId: "b" })).toBe(true)
+  })
+
+  test("on Free, a place picked on the landing page takes the place of a trip that was never used, and of no other", async () => {
+    sessionStorage.setItem("skyhop:starter", "kyoto")
+    const { library, sent, done } = await open([blank("a")], null, false, FREE)
+    expect(library.getTrip()).toMatchObject({ name: "Kyoto, Japan" })
+    expect(library.getLibrary().items).toMatchObject([{ name: "Kyoto, Japan", placeCount: 6 }])
+    await done(2)
+    expect(lines(sent)).toEqual(["DELETE /itineraries/a", "POST /itineraries"])
+
+    vi.resetModules()
+    sessionStorage.setItem("skyhop:starter", "taipei")
+    const used = await open([blank("a", { name: "Mine" })], null, false, FREE)
+    expect(used.library.getLibrary().items).toMatchObject([{ id: "a", name: "Mine" }])
+    expect(sessionStorage.getItem("skyhop:starter")).toBeNull()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(used.sent).toEqual([])
+  })
+
+  test("a trip that a page kept in its tab, from before Free saved, is sent after the update", async () => {
+    const made = { id: "000000000000001-aaaaaaaa", method: "POST", path: "/itineraries", body: { id: "t", name: "Japan", open: true } }
+    const day = { id: "000000000000002-aaaaaaaa", method: "POST", path: "/itineraries/t/days", body: { id: "d", name: "Day 1", date: "" } }
+    const items = [...[made, day].map((e) => [`skyhop:outbox:u1:${e.id}`, JSON.stringify(e)]), ["skyhop:outbox:u2:x", "{}"], ["skyhop:sky:u1:t", "{}"], ["other", "x"]]
+    sessionStorage.setItem("skyhop:handoff", JSON.stringify({ at: Date.now(), items }))
+    const { library, sent, done } = await open([blank("a", { name: "Saved before" })], null, false, FREE)
+    await done(2)
+    expect(lines(sent)).toEqual(["POST /itineraries", "POST /itineraries/t/days"])
+    expect(library.getLibrary().items).toMatchObject([{ id: "a" }, { id: "t", name: "Japan" }])
+    expect(localStorage.getItem("skyhop:sky:u1:t")).toBe("{}")
+    expect(localStorage.getItem("skyhop:outbox:u2:x")).toBeNull()
+    expect(localStorage.getItem("other")).toBeNull()
+    expect(sessionStorage.length).toBe(0)
+  })
+
+  test("a change that a plan doesn't allow is dropped and said, and the next ones still go", async () => {
+    const { Outbox } = await load("sync")
     const { ApiRequestError } = await load("api")
-    const ended = vi.fn()
     const dropped = vi.fn()
-    const box = new Outbox("u1", { send: async () => { throw new ApiRequestError(402, "plan_required", "No") }, lock: fakeLock(), onDrop: dropped, onSignedOut: () => {}, onPlanEnded: ended })
+    const sent: string[] = []
+    const send = async ({ path }: Change) => {
+      if (path === "/itineraries/b") throw new ApiRequestError(402, "plan_required", "No")
+      sent.push(path)
+    }
+    const box = new Outbox("u1", { send, lock: fakeLock(), onDrop: dropped, onSignedOut: () => {} })
+    box.add(at("/itineraries/b", { name: "New" }))
     box.add(at("/itineraries/a", { name: "New" }))
-    await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce())
-    expect(dropped).not.toHaveBeenCalled()
-    moveWaiting("u1", false)
+    await vi.waitFor(() => expect(sent).toEqual(["/itineraries/a"]))
+    expect(dropped).toHaveBeenCalledOnce()
+    expect(dropped.mock.calls[0][1]).toMatchObject({ status: 402, code: "plan_required" })
     expect(box.pending()).toEqual([])
-    expect((await load("tab-store")).tabStore.length).toBe(1)
-    moveWaiting("u1", true)
-    expect(paths(box.pending())).toEqual(["/itineraries/a"])
   })
 
   test.each([false, true])("a place picked on the landing page opens as a trip, once (slow connection: %s)", async (slow) => {
@@ -697,7 +723,7 @@ describe("with an account", () => {
     expect(items).toEqual([{ id: currentId, name: null, placeCount: 0 }])
     expect(library.isBlank(library.getTrip())).toBe(true)
     expect(library.getTrip().display).toEqual(FIRST_DISPLAY)
-    await vi.waitFor(() => expect(lines(sent)).toEqual(["POST /itineraries", "DELETE /itineraries/a"]))
+    await vi.waitFor(() => expect(lines(sent)).toEqual(["DELETE /itineraries/a", "POST /itineraries"]))
   })
 
   test("what someone else changed shows, without loading anything when nothing did", async () => {
