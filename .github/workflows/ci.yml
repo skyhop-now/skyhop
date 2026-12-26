@@ -21,11 +21,12 @@ env:
   NODE_VERSION: "22.18"
   BETTER_AUTH_SECRET: ci-dummy-secret-not-real
   BETTER_AUTH_URL: http://localhost
-  POLAR_ACCESS_TOKEN: ci-dummy-polar-token-not-real
-  POLAR_WEBHOOK_SECRET: ci-dummy-polar-webhook-not-real
   POLAR_ENVIRONMENT: sandbox
-  # Left empty on purpose. Dummy Gemini and Monid keys would make Sky call those APIs.
+  # Left empty on purpose. Dummy Polar tokens make deleting an account call Polar.
+  # Dummy Gemini and Monid keys would make Sky call those APIs.
   # Dummy Google and Resend keys would change GET /config, which tests expect to stay off.
+  POLAR_ACCESS_TOKEN: ""
+  POLAR_WEBHOOK_SECRET: ""
   GEMINI_API_KEY: ""
   MONID_API_KEY: ""
   GOOGLE_CLIENT_ID: ""
@@ -96,8 +97,10 @@ jobs:
         run: |
           set -euo pipefail
           npm test -- --reporter=verbose | tee /tmp/test-output.txt
-          ran=$(grep -c "✓ tests/postgres.test.ts > on real Postgres" /tmp/test-output.txt || true)
-          skipped=$(grep -cE "[↓skip].*tests/postgres.test.ts > on real Postgres|tests/postgres.test.ts > on real Postgres.*skipped" /tmp/test-output.txt || true)
+          # Vitest colours the log on GitHub Actions, so strip the codes before counting.
+          plain=$(sed 's/\x1b\[[0-9;]*m//g' /tmp/test-output.txt)
+          ran=$(printf '%s\n' "$plain" | grep -c "✓ tests/postgres.test.ts > on real Postgres" || true)
+          skipped=$(printf '%s\n' "$plain" | grep -cE "↓ tests/postgres.test.ts > on real Postgres|tests/postgres.test.ts > on real Postgres.*skipped" || true)
           echo "Postgres-only tests passed: $ran"
           echo "Postgres-only tests skipped: $skipped"
           if [ "$ran" -lt 12 ] || [ "$skipped" -ne 0 ]; then
