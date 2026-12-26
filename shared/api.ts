@@ -532,13 +532,22 @@ export type ItinerarySummary = {
   readOnly?: true
 }
 export type ItineraryList = { currentId: string | null; itineraries: ItinerarySummary[] }
-export type FullItinerary = Trip & { id: string; name: string | null; createdAt: string; updatedAt: string }
+export type FullItinerary = Trip & {
+  id: string
+  name: string | null
+  createdAt: string
+  updatedAt: string
+  /** Whose map this trip uses: Google's when its host's plan has it, so guests see what the host sees. */
+  maps: "google" | "open"
+  /** Whether this trip shows Google's ratings, photos and reviews. */
+  ratings: boolean
+}
 /** What others see of someone. */
 export type Person = Pick<User, "name" | "image">
 /** Someone in an itinerary. Active: has it open right now. */
 export type Member = Person & { isActive: boolean; /** Hasn't accepted yet. Only the host is told. */ isInvited?: true }
-/** Moves whenever something in the itinerary changes. */
-export type ItineraryVersion = { updatedAt: string }
+/** Moves whenever something in the itinerary changes. `maps` and `ratings` follow the host's plan, so a guest's map can change without a trip edit. */
+export type ItineraryVersion = { updatedAt: string; maps: "google" | "open"; ratings: boolean }
 /** Where a browser hears at once that an itinerary changed, until the name changes. Null: ask for the version, as before. */
 export type Live = { url: string; key: string; topic: string; until: string }
 export type LiveTicket = { live: Live | null }

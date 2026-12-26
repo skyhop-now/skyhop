@@ -35,7 +35,7 @@ beforeEach(async () => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {}, removeItem: () => {} })
   vi.stubGlobal("addEventListener", () => {})
   vi.stubGlobal("document", { documentElement: {}, head: node, createElement: () => node, createTextNode: () => node, addEventListener: () => {} })
-  open.trip = { id: "trip", name: null, createdAt: "", updatedAt: "", categories: FIRST_CATEGORIES, places: [castle], days: [], display: FIRST_DISPLAY }
+  open.trip = { id: "trip", name: null, createdAt: "", updatedAt: "", maps: "google", ratings: true, categories: FIRST_CATEGORIES, places: [castle], days: [], display: FIRST_DISPLAY }
   sky = (await load("sky-trip")) as SkyTrip
 })
 

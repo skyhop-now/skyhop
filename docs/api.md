@@ -17,7 +17,7 @@ Tables: [`server/db/schema.ts`](../server/db/schema.ts).
   - One more itinerary of their own than the plan keeps (1 on Free, 100 otherwise): 422 `limit_reached`. Those they joined don't count towards Free's one.
   - Inviting, making a code and `POST /invitations/find` need Plus or Premium: 402 `plan_required`. Joining is for every plan.
   - Joining a full itinerary, or one whose host's plan doesn't host: 422 `limit_reached`. Up to 5 people on a Plus host's, 10 on a Premium host's, the host and those invited included.
-- `access`, in `Me` and from `POST /payments/check`, is only for showing: `trips` (how many of their own they can have and change), `people` (in an itinerary they host; 0 means they can only join), `maps` (`google` or `open`), `ratings` (Google's ratings, photos and reviews), `sky` and `mustConfirm` (Sky waits for their email address). There's no `saves` any more.
+- `access`, in `Me` and from `POST /payments/check`, is only for showing: `trips` (how many of their own they can have and change), `people` (in an itinerary they host; 0 means they can only join), `maps` (`google` or `open`), `ratings` (Google's ratings, photos and reviews), `sky` and `mustConfirm` (Sky waits for their email address). There's no `saves` any more. A trip's own `maps` and `ratings` follow its host's plan, so a guest sees what the host sees.
 - Every change inside an itinerary also moves its `updatedAt` forward.
 - Confirming an email address is Better Auth's: `GET /api/auth/verify-email?token=` answers 200, or 401 with `TOKEN_EXPIRED` or `INVALID_TOKEN`. `POST /api/auth/send-verification-email` is off and answers 404; `POST /me/confirmation` is ours. `user.must_confirm` is false for accounts from before this, which are never asked.
 
@@ -55,11 +55,11 @@ Tables: [`server/db/schema.ts`](../server/db/schema.ts).
 | `POST /invitations/code/look` | `UseCode` | `Invitation` | What the code is for. 404 when it isn't right or has ended. 20 wrong ones a day per person and 100 per network, then 422 |
 | `POST /invitations/code/join` | `UseCode` | 204 | Counts wrong codes together with the one above |
 | `POST /itineraries` | `CreateItinerary` | 201 `FullItinerary` | Empty, or with a whole trip; `open` makes it the current one |
-| `GET /itineraries/:id` | | `FullItinerary` | |
+| `GET /itineraries/:id` | | `FullItinerary` | `maps` and `ratings` are the host's, not the reader's |
 | `PATCH /itineraries/:id` | `UpdateItinerary` | `ItinerarySummary` | Name, how it was left (merged), and the budget for everyone together. `null` clears the budget. With only `display` it also works on one that's `readOnly` |
 | `PUT /itineraries/:id/trip` | `Trip` | `FullItinerary` | Replaces everything inside (import), also the budget: without one there, it has none |
 | `DELETE /itineraries/:id` | | `{ currentId }` | A guest only leaves it; the host deletes it for everyone. If it was open, its neighbour opens. Deleting the last one is allowed: `currentId` is then null and the browser makes a fresh unnamed one. One that is missing or someone else's gives the same 200 with the unchanged `currentId`, and nothing happens |
-| `GET /itineraries/:id/version` | | `ItineraryVersion` | When it last changed. The app asks every 2.5 seconds while a shared one is in view, and loads the itinerary when it moved |
+| `GET /itineraries/:id/version` | | `ItineraryVersion` | When it last changed, and the host's `maps` and `ratings`. The app asks every 2.5 seconds while a shared one is in view, and loads the itinerary when it moved |
 | `GET /itineraries/:id/live` | | `LiveTicket` | On Premium, or on any plan in a Premium host's trip: where the browser hears at once that it changed, on Supabase's Realtime, and until when. It then asks for the version only every 30 seconds. `live` is null for everyone else, and where that isn't set up |
 | `DELETE /itineraries/:id/people` | | 204 | Only the host can, on every plan. Everyone else is out, and invitations and the code are gone. The trip stays |
 | `POST /itineraries/:id/here` | | `MemberList` | They have it open now. Answers with everyone in it, the host first (who also gets those invited, with `isInvited`), and who is active: heard from in the last 35 seconds |

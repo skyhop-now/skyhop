@@ -10,6 +10,7 @@ type Google = {
   usesGoogle(): boolean
   showsRatings(): boolean
   findsOnGoogle(): boolean
+  loadedGoogle(): boolean
   loadGoogle(language: string): Promise<void>
 }
 const FREE: Maps = { maps: "open", ratings: false }
@@ -57,6 +58,8 @@ test("nothing of Google's until the account says what its plan has, and then by 
   expect([google.usesGoogle(), google.showsRatings(), google.findsOnGoogle()]).toEqual([true, true, true])
   google.chooseMaps(FREE)
   expect([google.usesGoogle(), google.showsRatings(), google.findsOnGoogle()]).toEqual([false, false, true])
+  google.chooseMaps(PAID)
+  expect([google.usesGoogle(), google.showsRatings()]).toEqual([true, true])
 })
 
 test("on Free, Google's script only loads when Sky looks for a place, and once", async () => {

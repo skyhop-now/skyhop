@@ -32,7 +32,7 @@ import { category, day, dayStop, itinerary, joinCode, member, place, presence, t
 import { afterwards, ApiFailure, body, notFound, type Env } from "../http.js"
 import { signal, tell, ticketFor, watched } from "../live.js"
 import { peopleIn, theirs } from "../members.js"
-import { changeable, hearsAtOnce, needChangeable, needRoomForTrip } from "../plans.js"
+import { changeable, hearsAtOnce, mapsOf, needChangeable, needRoomForTrip } from "../plans.js"
 import { lockUser } from "../session.js"
 import { checkRoom, checkTrip, insertLegs, insertStops, insertTrip, loadDays, loadTrip, placeRow, toCategory, toPlace } from "./trip-data.js"
 
@@ -109,7 +109,7 @@ async function saveDisplay(tx: Tx, row: Row, userId: string, display: Row["displ
 
 const full = async (tx: Tx, row: Row, userId: string): Promise<FullItinerary> => fullOf(tx, { ...row, display: await displayFor(tx, row, userId) })
 
-const fullOf = async (tx: Tx, { id, name, display, budget, createdAt, updatedAt }: Row): Promise<FullItinerary> => ({
+const fullOf = async (tx: Tx, { id, name, display, budget, createdAt, updatedAt, userId }: Row): Promise<FullItinerary> => ({
   id,
   name,
   createdAt: createdAt.toISOString(),
@@ -117,6 +117,8 @@ const fullOf = async (tx: Tx, { id, name, display, budget, createdAt, updatedAt 
   ...(await loadTrip(tx, id)),
   ...(budget && { budget }),
   display,
+  // Same read as the trip: a guest's map follows the host, not a guess in the browser.
+  ...(await mapsOf(tx, userId)),
 })
 
 /** Someone's itineraries, oldest first, or only one of them. */
@@ -358,9 +360,15 @@ itineraries.delete("/:id/people", async (c) => {
 
 /** Asked every few seconds by everyone who has a shared one open, so it reads as little as possible. */
 itineraries.get("/:id/version", async (c) => {
-  const [row] = await c.var.db.select({ updatedAt: itinerary.updatedAt }).from(itinerary).where(and(eq(itinerary.id, param(c, "id")), theirs(c.var.db, c.var.user.id)))
-  if (!row) throw notFound("itinerary")
-  return c.json({ updatedAt: row.updatedAt.toISOString() } satisfies ItineraryVersion)
+  const answer = await reading(c, async (tx) => {
+    const [row] = await tx
+      .select({ updatedAt: itinerary.updatedAt, hostId: itinerary.userId })
+      .from(itinerary)
+      .where(and(eq(itinerary.id, param(c, "id")), theirs(tx, c.var.user.id)))
+    if (!row) throw notFound("itinerary")
+    return { updatedAt: row.updatedAt.toISOString(), ...(await mapsOf(tx, row.hostId)) }
+  })
+  return c.json(answer satisfies ItineraryVersion)
 })
 
 /** How to hear at once that it changed, on Premium or in a Premium host's trip. Everyone else gets null, and goes on asking for the version. */
