@@ -147,6 +147,7 @@ export const zh = {
   "You're invited to “{trip}” by {name}.": "{name} 邀請你加入「{trip}」。",
   "You're invited by {name}.": "{name} 邀請你加入行程。",
   "You're invited to a trip.": "你受邀加入一個行程。",
+  "Joined “{name}”": "已加入「{name}」",
   "Too many wrong codes today. Try again tomorrow.": "今天輸入錯誤邀請碼的次數太多了，請明天再試。",
   "Switch Itinerary": "切換行程",
   "SkyHop home page": "SkyHop 首頁",

@@ -23,18 +23,22 @@ export function InvitationsBanner({ onAccept }: { onAccept: (invite: Invitation)
     <section aria-label={t("Invitations")} className="grid gap-2 rounded-xl border bg-muted/40 p-2">
       <p className="px-1 text-sm font-semibold">{t("Invitations")}</p>
       {invitations.map((invite) => (
-        <div key={invite.id} className="flex min-w-0 items-center gap-2 rounded-lg bg-background p-2">
-          <UserAvatar user={invite.people[0]} className="size-9 text-xs" />
-          <div className="grid min-w-0 flex-1 gap-0.5">
-            <p className="truncate text-sm font-medium">{invite.name ?? t("My itinerary")}</p>
-            <p className="truncate text-xs text-muted-foreground">{t("Host: {name}", { name: invite.people[0].name })}</p>
+        <div key={invite.id} className="grid min-w-0 gap-2 rounded-lg bg-background p-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <UserAvatar user={invite.people[0]} className="size-9 shrink-0 text-xs" />
+            <div className="grid min-w-0 flex-1 gap-0.5">
+              <p className="truncate text-sm font-medium">{invite.name ?? t("My itinerary")}</p>
+              <p className="truncate text-xs text-muted-foreground">{t("Host: {name}", { name: invite.people[0].name })}</p>
+            </div>
           </div>
-          <Button size="sm" onClick={() => onAccept(invite)}>
-            {t("Accept")}
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => void refuse(invite)} aria-label={t("Decline the invitation from {name}", { name: invite.people[0].name })}>
-            {t("Decline")}
-          </Button>
+          <div className="flex gap-2">
+            <Button size="sm" className="flex-1" onClick={() => onAccept(invite)}>
+              {t("Accept")}
+            </Button>
+            <Button size="sm" variant="ghost" className="flex-1" onClick={() => void refuse(invite)} aria-label={t("Decline the invitation from {name}", { name: invite.people[0].name })}>
+              {t("Decline")}
+            </Button>
+          </div>
         </div>
       ))}
     </section>

@@ -297,6 +297,7 @@ async function takeInvite() {
     await joinWithCode(code)
     keepInvite(null)
     dropInviteFromPage()
+    toast.success(t("Joined “{name}”", { name: invite.name ?? t("My itinerary") }))
     return invite.id
   } catch (e) {
     if (e instanceof ApiRequestError && e.status === 0) return null // still kept, tried again next time

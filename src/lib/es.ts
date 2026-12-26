@@ -148,6 +148,7 @@ export const es: Record<keyof typeof zh, string> = {
   "You're invited to “{trip}” by {name}.": "{name} te invitó a «{trip}».",
   "You're invited by {name}.": "{name} te invitó a un viaje.",
   "You're invited to a trip.": "Te invitaron a un viaje.",
+  "Joined “{name}”": "Te uniste a «{name}»",
   "Too many wrong codes today. Try again tomorrow.": "Demasiados códigos incorrectos hoy. Inténtalo de nuevo mañana.",
   "Switch Itinerary": "Cambiar de itinerario",
   "SkyHop home page": "Página de inicio de SkyHop",
