@@ -335,7 +335,11 @@ export async function catchUp(id: string) {
   if (!data || box !== prefs || box.busy || refreshing || data.trip.id !== id) return true
   try {
     const { updatedAt } = await getVersion(id)
-    if (data.trip.id === id && data.trip.updatedAt !== updatedAt) await refresh()
+    if (data.trip.id === id && data.trip.updatedAt !== updatedAt) {
+      await refresh()
+      // Someone may have joined or left.
+      lookAgain()
+    }
   } catch (e) {
     if (!(e instanceof ApiRequestError) || (e.status !== 404 && e.status !== 401)) return false
     // Deleted, or they're not in it any more, or logged out: this finds out and says so.

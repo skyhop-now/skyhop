@@ -1,9 +1,8 @@
 import { useSyncExternalStore } from "react"
 import type { Invitation } from "@shared/api"
-import { declineInvitation, getInvitations } from "./api"
+import { declineInvitation, getInvitations, getInvitationsLive } from "./api"
+import { keepUp } from "./live"
 
-/** How often it looks for new ones while the page is in view. */
-const EVERY_MS = 30_000
 const NONE: Invitation[] = []
 
 let waiting = NONE
@@ -34,21 +33,12 @@ export async function decline(id: string) {
   }
 }
 
+/** False when the server can't be reached. */
 async function look() {
-  if (document.hidden) return
   const found = await getInvitations().catch(() => null) // offline: next time
   if (found) set(found.invitations)
+  return !!found
 }
 
-/** Keeps up while the page is open. Returns how to stop. */
-export function followInvitations() {
-  void look()
-  const timer = setInterval(look, EVERY_MS)
-  addEventListener("focus", look)
-  document.addEventListener("visibilitychange", look)
-  return () => {
-    clearInterval(timer)
-    removeEventListener("focus", look)
-    document.removeEventListener("visibilitychange", look)
-  }
-}
+/** Shows a new one within a few seconds, or at once for those who hear it. Returns how to stop. */
+export const followInvitations = () => keepUp(look, getInvitationsLive)

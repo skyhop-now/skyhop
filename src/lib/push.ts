@@ -1,5 +1,5 @@
 import type { RealtimeChannel, RealtimeClient } from "@supabase/realtime-js"
-import { getLive } from "./api"
+import type { LiveTicket } from "@shared/api"
 
 /** When the server couldn't say where to listen. */
 const AGAIN_MS = 60_000
@@ -7,43 +7,61 @@ const AGAIN_MS = 60_000
 const SPREAD_MS = 60_000
 
 type Heard = {
-  /** Something in the itinerary changed. It doesn't say what: that's loaded from our own API. */
+  /** Something changed. It doesn't say what: that's loaded from our own API. */
   changed: () => void
   /** Whether it's listening now. While it isn't, a change could go unheard. */
   listening: (is: boolean) => void
 }
 
+/** One connection for everything this page listens to: Supabase counts them. */
+let shared: { client: RealtimeClient; url: string; key: string; users: number } | undefined
+async function connect(url: string, key: string) {
+  // Only those who use it load it.
+  const { RealtimeClient } = await import("@supabase/realtime-js")
+  if (shared && (shared.url !== url || shared.key !== key)) {
+    // The settings changed: what still listens there joins again when its hour ends.
+    shared.client.disconnect()
+    shared = undefined
+  }
+  shared ??= { client: new RealtimeClient(url, { params: { apikey: key } }), url, key, users: 0 }
+  shared.users++
+  return shared
+}
+function leaveShared(used: NonNullable<typeof shared>, channel: RealtimeChannel) {
+  void used.client.removeChannel(channel).catch(() => {})
+  if (--used.users > 0) return
+  used.client.disconnect()
+  if (shared === used) shared = undefined
+}
+
 /**
- * Hears at once that someone changed the itinerary, on Premium or in a Premium host's trip. The browser listens to Supabase directly, on a name
- * that only the server can make and that changes every hour. For everyone else it does nothing. Returns how to stop.
+ * Hears at once that something changed, for those the server gives a ticket: on Premium, or in a Premium host's trip. The browser listens to
+ * Supabase directly, on a name that only the server can make and that changes every hour. For everyone else it does nothing. Returns how to stop.
  */
-export function listen(itineraryId: string, heard: Heard) {
+export function listen(ticket: () => Promise<LiveTicket>, heard: Heard) {
   let stopped = false
   let timer = 0
-  let client: RealtimeClient | undefined
-  let channel: RealtimeChannel | undefined
+  let joined: { used: NonNullable<typeof shared>; channel: RealtimeChannel } | undefined
 
   const leave = () => {
     heard.listening(false)
-    if (client && channel) void client.removeChannel(channel).catch(() => {})
-    client?.disconnect()
-    client = channel = undefined
+    if (joined) leaveShared(joined.used, joined.channel)
+    joined = undefined
   }
   const start = async () => {
     clearTimeout(timer)
-    const answer = await getLive(itineraryId).catch(() => undefined)
+    const answer = await ticket().catch(() => undefined)
     if (stopped) return
     leave()
-    // Not for them, or not set up here: asking for the version does it.
+    // Not for them, or not set up here: asking does it.
     if (answer?.live === null) return
     if (!answer) return void (timer = window.setTimeout(start, AGAIN_MS))
     const { url, key, topic, until } = answer.live
     try {
-      // Only those who use it load it.
-      const { RealtimeClient } = await import("@supabase/realtime-js")
-      if (stopped) return
-      client = new RealtimeClient(url, { params: { apikey: key } })
-      channel = client.channel(topic).on("broadcast", { event: "changed" }, () => heard.changed())
+      const used = await connect(url, key)
+      const channel = used.client.channel(topic).on("broadcast", { event: "changed" }, () => heard.changed())
+      joined = { used, channel }
+      if (stopped) return leave()
       // It joins again by itself when the connection was lost, and says so here.
       channel.subscribe((status) => stopped || heard.listening(status === "SUBSCRIBED"))
     } catch {

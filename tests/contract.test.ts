@@ -62,6 +62,7 @@ const outside: Call[] = [
   ["DELETE", "/me/avatar"],
   ["GET", "/itineraries"],
   ["GET", "/invitations"],
+  ["GET", "/invitations/live"],
   ["GET", "/avatars/0123456789abcdef"],
   ["POST", "/invitations/find", { email: "a@example.com" }],
   ["POST", "/invitations", { itineraryId: "some-id", email: "a@example.com" }],

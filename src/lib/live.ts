@@ -1,3 +1,5 @@
+import type { LiveTicket } from "@shared/api"
+import { getLive } from "./api"
 import { catchUp } from "./library"
 import { listen } from "./push"
 
@@ -10,8 +12,11 @@ const HEARD_MS = 30_000
 const AWAY_MS = 5 * 60_000
 const USED = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const
 
-/** Shows what the others change in an itinerary, while it's open and in view. Returns how to stop. */
-export function followTrip(itineraryId: string) {
+/**
+ * Keeps something up to date while the page is open and in view: by asking every few seconds, and at once for those who hear changes.
+ * `load` says whether the server was reached. Returns how to stop.
+ */
+export function keepUp(load: () => Promise<boolean>, ticket: () => Promise<LiveTicket>) {
   let stopped = false
   let timer = 0
   let running = false
@@ -26,7 +31,7 @@ export function followTrip(itineraryId: string) {
     if (stopped || running || document.hidden) return
     running = true
     again = false
-    const reached = await catchUp(itineraryId)
+    const reached = await load()
     running = false
     if (stopped) return
     if (again) return void look()
@@ -38,7 +43,7 @@ export function followTrip(itineraryId: string) {
     usedAt = Date.now()
     if (wasAway) void look()
   }
-  const stopListening = listen(itineraryId, {
+  const stopListening = listen(ticket, {
     changed: () => void look(),
     listening: (is) => {
       if (is === listening) return
@@ -50,6 +55,7 @@ export function followTrip(itineraryId: string) {
   void look()
   document.addEventListener("visibilitychange", look)
   addEventListener("online", look)
+  addEventListener("focus", look)
   for (const event of USED) addEventListener(event, used, { passive: true, capture: true })
   return () => {
     stopped = true
@@ -57,6 +63,10 @@ export function followTrip(itineraryId: string) {
     stopListening()
     document.removeEventListener("visibilitychange", look)
     removeEventListener("online", look)
+    removeEventListener("focus", look)
     for (const event of USED) removeEventListener(event, used, { capture: true })
   }
 }
+
+/** Shows what the others change in an itinerary, while it's open and in view. Returns how to stop. */
+export const followTrip = (itineraryId: string) => keepUp(() => catchUp(itineraryId), () => getLive(itineraryId))

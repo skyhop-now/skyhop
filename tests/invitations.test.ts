@@ -113,7 +113,6 @@ test("a guest changes the same trip as the host, and keeps their own tab", async
 
 test("shows who is in it, and who has it open now", async () => {
   const here = async (who: Person) => (await ok<MemberList>(who.post(`/itineraries/${id}/here`, {}))).people
-  const before = (await read(host, id)).updatedAt
   await gone(invite(guest))
   await refused(guest.post(`/itineraries/${id}/here`, {}), 404)
   // Only the host is told who is invited.
@@ -121,6 +120,8 @@ test("shows who is in it, and who has it open now", async () => {
   const other = await signUp(t)
   await gone(invite(other))
   await gone(accept(guest))
+  // Having it open isn't a change to it.
+  const before = (await read(host, id)).updatedAt
   expect(await here(guest)).toHaveLength(2)
   await ok(other.post("/auth/delete-user", { password: PASSWORD }))
   await t.db.delete(presence).where(eq(presence.userId, guest.id))

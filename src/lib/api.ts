@@ -94,6 +94,7 @@ export const uploadAvatar = (picture: Blob) => request<{ image: string }>("PUT",
 export const deleteAvatar = () => request("DELETE", "/me/avatar")
 
 export const getInvitations = () => request<InvitationList>("GET", "/invitations")
+export const getInvitationsLive = () => request<LiveTicket>("GET", "/invitations/live")
 /** Whose account has this email address, if anyone's. */
 export const findPerson = (whom: Whom) => request<FoundPerson>("POST", "/invitations/find", whom)
 export const sendInvitation = (itineraryId: string, whom: Whom) => request("POST", "/invitations", { itineraryId, ...whom })

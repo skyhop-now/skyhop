@@ -2,7 +2,7 @@
 import { sql } from "drizzle-orm"
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest"
 import { subscription } from "../server/db/schema.js"
-import { ticketFor } from "../server/live.js"
+import { inboxFor, ticketFor } from "../server/live.js"
 import type { LiveTicket } from "../shared/api.js"
 import { aPlace, fullTrip, gone, makeApp, newItinerary, ok, refused, signUp, type Person, type TestApp } from "./helpers.js"
 
@@ -29,6 +29,8 @@ beforeEach(async () => {
   id = (await newItinerary(host, fullTrip())).id
   await gone(host.post("/invitations", { itineraryId: id, email: guest.email }))
   await gone(guest.post(`/invitations/${id}/accept`, {}))
+  // The invitation was told, a moment after it was answered.
+  await vi.waitFor(async () => expect((await all()).map((s) => s.topic)).toContain(inboxFor(guest.id)!.topic))
   await t.db.execute(sql`delete from realtime.sent`)
 })
 afterEach(() => {
@@ -40,7 +42,10 @@ const give = (person: Person, plan: "plus" | "premium", endsAt: Date | null = nu
   t.db.insert(subscription).values({ userId: person.id, plan, endsAt }).onConflictDoUpdate({ target: subscription.userId, set: { plan, endsAt } })
 const liveOf = async (who: Person, trip = id) => (await ok<LiveTicket>(who.get(`/itineraries/${trip}/live`))).live
 type Sent = { payload: unknown; event: string; topic: string; private: boolean }
-const sent = async () => ((await t.db.execute(sql`select * from realtime.sent`)) as unknown as { rows: Sent[] }).rows
+const all = async () => ((await t.db.execute(sql`select * from realtime.sent`)) as unknown as { rows: Sent[] }).rows
+/** What was told about trips. */
+const sent = async () => (await all()).filter((s) => s.topic.startsWith("trip-"))
+const told = async () => (await all()).filter((s) => s.topic.startsWith("you-"))
 const here = (who: Person) => ok(who.post(`/itineraries/${id}/here`, {}))
 const addPlace = (who: Person) => ok(who.post(`/itineraries/${id}/places`, { place: aPlace() }), 201)
 
@@ -142,20 +147,71 @@ test("the others hear at once that sharing stopped, that the trip is gone, or th
 
   await gone(host.post("/invitations", { itineraryId: id, email: guest.email }))
   await gone(guest.post(`/invitations/${id}/accept`, {}))
+  await heard(3) // the host has it open, and sees them join
   await here(guest)
-  await t.db.execute(sql`delete from realtime.sent`)
   await gone(host.del(`/itineraries/${id}/people`))
-  await heard(1)
+  await heard(4)
   await refused(guest.get(`/itineraries/${id}/version`), 404)
   await gone(host.del(`/itineraries/${id}/people`)) // nobody is left to tell
   await new Promise((done) => setTimeout(done, 50))
-  await heard(1)
+  await heard(4)
 
   await gone(host.post("/invitations", { itineraryId: id, email: guest.email }))
   await gone(guest.post(`/invitations/${id}/accept`, {}))
   await here(guest)
   await ok(host.del(`/itineraries/${id}`))
-  await heard(2)
+  await heard(5)
+})
+
+test("an invitation is told to the one invited at once, and only Premium is told where to listen", async () => {
+  const [invited, other] = [await signUp(t), await signUp(t)]
+  await give(invited, "premium")
+  await give(other, "plus")
+  const inbox = (who: Person) => ok<LiveTicket>(who.get("/invitations/live")).then((a) => a.live)
+  const mine = await inbox(invited)
+  expect(mine).toMatchObject({ url: "wss://abc.supabase.co/realtime/v1", key: "sb_publishable_test" })
+  expect(mine!.topic).toMatch(/^you-[\w-]{43}$/)
+  expect(mine!.topic).not.toContain(invited.id)
+  // Each their own, and a Premium host doesn't give it to someone who isn't in a trip yet.
+  expect((await inbox(host))!.topic).not.toBe(mine!.topic)
+  expect(await inbox(other)).toBeNull()
+  expect(await inbox(guest)).toBeNull()
+
+  await gone(host.post("/invitations", { itineraryId: id, email: invited.email }))
+  await vi.waitFor(async () => expect(await told()).toEqual([{ payload: {}, event: "changed", topic: mine!.topic, private: false }]))
+  // Inviting again changes nothing, so there's nothing to tell.
+  await gone(host.post("/invitations", { itineraryId: id, email: invited.email }))
+  await new Promise((done) => setTimeout(done, 50))
+  expect(await told()).toHaveLength(1)
+
+  // Taken back with the trip's sharing, or with the trip.
+  await gone(host.del(`/itineraries/${id}/people`))
+  await vi.waitFor(async () => expect((await told()).map((s) => s.topic)).toEqual([mine!.topic, mine!.topic]))
+  await gone(host.post("/invitations", { itineraryId: id, email: invited.email }))
+  await ok(host.del(`/itineraries/${id}`))
+  await vi.waitFor(async () => expect((await told()).filter((s) => s.topic === mine!.topic)).toHaveLength(4))
+})
+
+test("the others hear at once that someone joined, by invitation or with the code", async () => {
+  const [invited, coded] = [await signUp(t), await signUp(t)]
+  for (const who of [invited, coded]) await give(who, "plus")
+  const version = async () => (await ok<{ updatedAt: string }>(host.get(`/itineraries/${id}/version`))).updatedAt
+  const topic = (await liveOf(host))!.topic
+  await here(host)
+  await gone(host.post("/invitations", { itineraryId: id, email: invited.email }))
+  const before = await version()
+  await gone(invited.post(`/invitations/${id}/accept`, {}))
+  await vi.waitFor(async () => expect((await sent()).map((s) => s.topic)).toEqual([topic]))
+  const joined = await version()
+  expect(joined).not.toBe(before)
+  // Accepting again changes nothing.
+  await gone(invited.post(`/invitations/${id}/accept`, {}))
+  expect(await version()).toBe(joined)
+
+  const { code } = await ok<{ code: string }>(host.post("/invitations/code", { itineraryId: id }))
+  await gone(coded.post("/invitations/code/join", { code }))
+  await vi.waitFor(async () => expect((await sent()).map((s) => s.topic)).toEqual([topic, topic]))
+  expect(await version()).not.toBe(joined)
 })
 
 test("right after the hour, the last hour's name is told too", async () => {

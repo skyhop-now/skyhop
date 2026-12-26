@@ -7,7 +7,8 @@ let heard: Heard
 let page: { hidden: boolean; addEventListener: () => void; removeEventListener: () => void }
 const stopListening = vi.fn()
 vi.mock("../src/lib/library.js", () => ({ catchUp: (id: string) => catchUp(id) }))
-vi.mock("../src/lib/push.js", () => ({ listen: (_id: string, h: Heard) => ((heard = h), stopListening) }))
+vi.mock("../src/lib/push.js", () => ({ listen: (_ticket: unknown, h: Heard) => ((heard = h), stopListening) }))
+vi.mock("../src/lib/api.js", () => ({ getLive: async () => ({ live: null }) }))
 
 beforeEach(() => {
   vi.useFakeTimers()

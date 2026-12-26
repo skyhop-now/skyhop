@@ -24,14 +24,27 @@ function where() {
   return url && key ? { url: `${url.replace(/^https/, "wss")}/realtime/v1`, key } : null
 }
 
-const topicOf = (itineraryId: string, hour: number) => `trip-${scrambled("live", `${itineraryId}:${hour}`)}`
+type Name = (hour: number) => string
+const topicOf = (itineraryId: string): Name => (hour) => `trip-${scrambled("live", `${itineraryId}:${hour}`)}`
+/** One person's own, for what isn't in a trip they have open: an invitation. */
+const inboxOf = (userId: string): Name => (hour) => `you-${scrambled("live-inbox", `${userId}:${hour}`)}`
 
-/** What a browser needs to listen to this trip for the rest of the hour. Null when this isn't set up. Check first that the trip is theirs. */
-export function ticketFor(itineraryId: string, now = Date.now()): Live | null {
+function ticket(name: Name, now: number): Live | null {
   const at = where()
   if (!at) return null
   const hour = Math.floor(now / HOUR_MS)
-  return { ...at, topic: topicOf(itineraryId, hour), until: new Date((hour + 1) * HOUR_MS).toISOString() }
+  return { ...at, topic: name(hour), until: new Date((hour + 1) * HOUR_MS).toISOString() }
+}
+
+/** What a browser needs to listen to this trip for the rest of the hour. Null when this isn't set up. Check first that the trip is theirs. */
+export const ticketFor = (itineraryId: string, now = Date.now()) => ticket(topicOf(itineraryId), now)
+
+/** The same for someone's invitations. Only ever give it to that person. */
+export const inboxFor = (userId: string, now = Date.now()) => ticket(inboxOf(userId), now)
+
+async function send(db: Db, name: Name, now: number) {
+  const hour = Math.floor(now / HOUR_MS)
+  for (const topic of [name(hour), ...(now % HOUR_MS < OVERLAP_MS ? [name(hour - 1)] : [])]) await db.execute(sql`select realtime.send('{}'::jsonb, 'changed', ${topic}, false)`)
 }
 
 /**
@@ -52,12 +65,23 @@ export async function watched(tx: Tx | Db, itineraryId: string, byUserId: string
  */
 export async function signal(db: Db, itineraryId: string, byUserId: string, { sure = false, now = Date.now() } = {}) {
   if (!where()) return
-  const hour = Math.floor(now / HOUR_MS)
-  const topics = [topicOf(itineraryId, hour), ...(now % HOUR_MS < OVERLAP_MS ? [topicOf(itineraryId, hour - 1)] : [])]
   try {
     if (!sure && !(await watched(db, itineraryId, byUserId))) return
-    for (const topic of topics) await db.execute(sql`select realtime.send('{}'::jsonb, 'changed', ${topic}, false)`)
+    await send(db, topicOf(itineraryId), now)
   } catch (e) {
     console.error(`live: couldn't say that a trip changed. ${forLog(e)}`)
+  }
+}
+
+/**
+ * Says to these people that their invitations changed: a new one, or one that was taken back. Not which, nor from whom.
+ * Like `signal`, call it once that's saved, and it never fails: they ask now and then anyway.
+ */
+export async function tell(db: Db, userIds: string[], { now = Date.now() } = {}) {
+  if (!where()) return
+  try {
+    for (const userId of userIds) await send(db, inboxOf(userId), now)
+  } catch (e) {
+    console.error(`live: couldn't say that an invitation changed. ${forLog(e)}`)
   }
 }

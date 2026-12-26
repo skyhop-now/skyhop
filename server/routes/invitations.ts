@@ -2,13 +2,13 @@ import { randomInt } from "node:crypto"
 import { and, asc, count, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm"
 import { Hono, type Context } from "hono"
 import type { z } from "zod"
-import { CODE_CHARACTERS, CODE_LENGTH, FindPerson, Id, LIMITS, MakeCode, SendInvitation, UseCode, type FoundPerson, type Invitation, type JoinCode } from "../../shared/api.js"
+import { CODE_CHARACTERS, CODE_LENGTH, FindPerson, Id, LIMITS, MakeCode, SendInvitation, UseCode, type FoundPerson, type Invitation, type JoinCode, type LiveTicket } from "../../shared/api.js"
 import type { Db, Tx } from "../db/client.js"
 import { category, itinerary, joinCode, member, user } from "../db/schema.js"
 import { afterwards, ApiFailure, body, ipOf, notFound, type Env } from "../http.js"
-import { signal } from "../live.js"
+import { inboxFor, signal, tell } from "../live.js"
 import { theirs, toPerson } from "../members.js"
-import { networkCounter } from "../plans.js"
+import { hearsAtOnce, networkCounter } from "../plans.js"
 import { lockUser } from "../session.js"
 import { touch } from "./itineraries.js"
 import { countOne, dailyLimit, DAY_MS, today, uncountOne } from "../usage.js"
@@ -57,13 +57,13 @@ async function describe(tx: Tx, ids: string[]): Promise<Invitation[]> {
   return list
 }
 
-/** Joins it, unless they're in it or it's theirs. Whoever wasn't invited needs a free place. */
+/** Joins it, unless they're in it or it's theirs. Whoever wasn't invited needs a free place. Says whether they're new in it. */
 async function join(tx: Tx, itineraryId: string, userId: string) {
   const mine = and(eq(member.itineraryId, itineraryId), eq(member.userId, userId))
   const [trip] = await tx.select({ hostId: itinerary.userId }).from(itinerary).where(eq(itinerary.id, itineraryId)).for("update")
   if (!trip) throw notFound("itinerary")
   const [there] = await tx.select({ joinedAt: member.joinedAt }).from(member).where(mine)
-  if (trip.hostId === userId || there?.joinedAt) return
+  if (trip.hostId === userId || there?.joinedAt) return false
   const [{ used }] = await tx.select({ used: count() }).from(itinerary).where(theirs(tx, userId))
   if (used >= LIMITS.itineraries) throw new ApiFailure("limit_reached", `You can have up to ${LIMITS.itineraries} itineraries.`)
   if (there) await tx.update(member).set({ joinedAt: new Date() }).where(mine)
@@ -71,6 +71,9 @@ async function join(tx: Tx, itineraryId: string, userId: string) {
     await needPlace(tx, itineraryId)
     await tx.insert(member).values({ itineraryId, userId, joinedAt: new Date() })
   }
+  // So the others' apps see who is in it now.
+  await touch(tx, itineraryId)
+  return true
 }
 
 async function needPlace(tx: Tx, itineraryId: string) {
@@ -95,6 +98,12 @@ invitations.get("/", async (c) => {
   return c.json({ invitations: answer })
 })
 
+/** How to hear at once about a new invitation, on Premium. Everyone else gets null, and goes on asking. */
+invitations.get("/live", async (c) => {
+  const { db, user: who } = c.var
+  return c.json({ live: (await hearsAtOnce(db, who.id, who.id)) ? inboxFor(who.id) : null } satisfies LiveTicket)
+})
+
 /** A POST, so that the address doesn't end up in a log. */
 invitations.post("/find", async (c) => {
   const whom = await body(c, FindPerson)
@@ -108,17 +117,20 @@ invitations.post("/", async (c) => {
   const { itineraryId, ...whom } = await body(c, SendInvitation)
   const { db, user: host } = c.var
   await invite(db, host.id)
-  await db.transaction(async (tx) => {
+  const invited = await db.transaction(async (tx) => {
     await lockUser(tx, host.id)
     const [trip] = await tx.select({ id: itinerary.id }).from(itinerary).where(and(eq(itinerary.id, itineraryId), eq(itinerary.userId, host.id))).for("update")
     if (!trip) throw notFound("itinerary")
     const [guest] = await tx.select({ id: user.id }).from(user).where(isWhom(whom))
     if (!guest || guest.id === host.id) throw notFound("person")
     const [there] = await tx.select({ id: member.userId }).from(member).where(and(eq(member.itineraryId, itineraryId), eq(member.userId, guest.id)))
-    if (there) return
+    if (there) return null
     await needPlace(tx, itineraryId)
     await tx.insert(member).values({ itineraryId, userId: guest.id })
+    return guest.id
   })
+  // It shows on their screen at once.
+  if (invited) afterwards(tell(db, [invited]))
   return c.body(null, 204)
 })
 
@@ -127,12 +139,13 @@ invitations.post("/:id/accept", async (c) => {
   const id = Id.safeParse(c.req.param("id"))
   if (!id.success) throw notFound("invitation")
   const userId = c.var.user.id
-  await c.var.db.transaction(async (tx) => {
+  const joined = await c.var.db.transaction(async (tx) => {
     await lockUser(tx, userId)
     const [invited] = await tx.select({ id: member.userId }).from(member).where(and(eq(member.itineraryId, id.data), eq(member.userId, userId)))
     if (!invited) throw notFound("invitation")
-    await join(tx, id.data, userId)
+    return join(tx, id.data, userId)
   })
+  if (joined) afterwards(signal(c.var.db, id.data, userId))
   return c.body(null, 204)
 })
 
@@ -209,9 +222,10 @@ invitations.post("/code/look", async (c) => {
 invitations.post("/code/join", async (c) => {
   const { code } = await body(c, UseCode)
   const id = await tripWith(c, code)
-  await c.var.db.transaction(async (tx) => {
+  const joined = await c.var.db.transaction(async (tx) => {
     await lockUser(tx, c.var.user.id)
-    await join(tx, id, c.var.user.id)
+    return join(tx, id, c.var.user.id)
   })
+  if (joined) afterwards(signal(c.var.db, id, c.var.user.id))
   return c.body(null, 204)
 })

@@ -38,7 +38,7 @@ Even left on it shows nothing: every table has row level security with no polici
 
 ### Push changes to Premium at once (optional)
 
-People on Premium hear about others' changes to a shared trip at once, instead of asking every few seconds. So does everyone on Plus in a trip whose host is on Premium. Their browsers
+People on Premium hear about others' changes to a shared trip, and about a new invitation, at once, instead of asking every few seconds. So does everyone on Plus in a trip whose host is on Premium. Their browsers
 then listen to Supabase's Realtime directly. Only "this trip changed" goes through it, never anything of a trip, so no table
 gets a policy and the Data API can stay off.
 

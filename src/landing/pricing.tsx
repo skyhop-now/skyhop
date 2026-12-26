@@ -37,7 +37,7 @@ const PLANS = [
     included: [
       { title: msg("Everything in Free"), text: msg("The map, your days and the best routes.") },
       { title: msg("Save your trip"), text: msg("Come back to it any time, on any device.") },
-      { title: msg("Plan together, live"), text: msg("Up to 5 people in a trip, each with Plus or Premium.") },
+      { title: msg("Plan together, live"), text: msg("Up to 5 people in a trip, each with Plus or Premium. Changes and invitations show within 3 seconds.") },
       { title: msg("More of Sky, the AI"), text: msg("Keep asking, up to a usage limit.") },
     ],
   },
@@ -49,6 +49,7 @@ const PLANS = [
     action: msg("Get Premium"),
     included: [
       { title: msg("Everything in Plus"), text: msg("Saving, Sky and planning together with up to 5 people.") },
+      { title: msg("Instant updates"), text: msg("Changes and invitations show at once. In a trip you host, also for everyone on Plus.") },
       { title: msg("Unlimited Sky, the AI"), text: msg("Ask as much as you like, within fair use.") },
       { title: msg("Unlimited saving"), text: msg("Keep every place, day and note.") },
     ],

@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, max, ne, sql } from "drizzle-orm"
+import { and, asc, count, eq, inArray, isNull, max, ne, sql } from "drizzle-orm"
 import { Hono, type Context } from "hono"
 import {
   ApplyRoute,
@@ -30,7 +30,7 @@ import {
 import type { Tx } from "../db/client.js"
 import { category, day, dayStop, itinerary, joinCode, member, place, presence, travelLeg, userSettings } from "../db/schema.js"
 import { afterwards, ApiFailure, body, notFound, type Env } from "../http.js"
-import { signal, ticketFor, watched } from "../live.js"
+import { signal, tell, ticketFor, watched } from "../live.js"
 import { peopleIn, theirs } from "../members.js"
 import { hearsAtOnce } from "../plans.js"
 import { lockUser } from "../session.js"
@@ -286,6 +286,7 @@ itineraries.delete("/:id", async (c) => {
   const id = c.req.param("id")
   const userId = c.var.user.id
   let others = false
+  let invited: string[] = []
   const currentId = await c.var.db.transaction(async (tx) => {
     await lockUser(tx, userId)
     const mine = await tx
@@ -306,11 +307,16 @@ itineraries.delete("/:id", async (c) => {
       // The host may be alone in it now, and then it isn't a group any more.
       await touch(tx, id)
       await tx.delete(member).where(asGuest(id, userId))
-    } else await tx.delete(itinerary).where(and(eq(itinerary.id, id), eq(itinerary.userId, userId)))
+    } else {
+      invited = (await tx.select({ userId: member.userId }).from(member).where(and(eq(member.itineraryId, id), isNull(member.joinedAt)))).map((m) => m.userId)
+      await tx.delete(itinerary).where(and(eq(itinerary.id, id), eq(itinerary.userId, userId)))
+    }
     return currentIdOf(tx, userId)
   })
   // The others see at once that it's gone, or that someone left.
   if (others) afterwards(signal(c.var.db, id, userId, { sure: true }))
+  // An invitation to it that's still waiting goes from theirs.
+  if (invited.length) afterwards(tell(c.var.db, invited))
   return c.json({ currentId })
 })
 
@@ -319,6 +325,7 @@ itineraries.delete("/:id/people", async (c) => {
   const id = param(c, "id")
   const hostId = c.var.user.id
   let others = false
+  let invited: string[] = []
   await c.var.db.transaction(async (tx) => {
     // Joining locks it too, so nobody gets in meanwhile.
     const [row] = await tx.select({ id: itinerary.id }).from(itinerary).where(and(eq(itinerary.id, id), eq(itinerary.userId, hostId))).for("update")
@@ -328,12 +335,14 @@ itineraries.delete("/:id/people", async (c) => {
     // For the host's other windows.
     await touch(tx, id)
     await tx.delete(joinCode).where(eq(joinCode.itineraryId, id))
-    await tx.delete(member).where(eq(member.itineraryId, id))
+    invited = (await tx.delete(member).where(eq(member.itineraryId, id)).returning()).flatMap((m) => (m.joinedAt ? [] : [m.userId]))
     await tx.delete(presence).where(eq(presence.itineraryId, id))
     await tx.update(userSettings).set({ currentItineraryId: null }).where(and(eq(userSettings.currentItineraryId, id), ne(userSettings.userId, hostId)))
   })
   // Their screens show at once that it's closed to them.
   if (others) afterwards(signal(c.var.db, id, hostId, { sure: true }))
+  // And an invitation that's still waiting goes from theirs.
+  if (invited.length) afterwards(tell(c.var.db, invited))
   return c.body(null, 204)
 })
 
