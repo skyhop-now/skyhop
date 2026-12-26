@@ -19,7 +19,7 @@ class FakeStorage {
   }
 }
 
-const ACCESS: Access = { plan: null, endsAt: null, renewsAt: null, paid: false, trips: 100, people: 5, maps: "google", ratings: true, sky: { max: 30, left: 30, per: "day" }, mustConfirm: false }
+const ACCESS: Access = { plan: null, endsAt: null, renewsAt: null, paid: false, passEndsAt: null, trips: 100, people: 5, maps: "google", ratings: true, sky: { max: 30, left: 30, per: "day" }, mustConfirm: false }
 
 type Change = { method: string; path: string; body?: unknown }
 type Sent = Change[]
@@ -551,7 +551,7 @@ describe("with an account", () => {
   }
   const lines = (sent: Sent) => sent.map((c) => `${c.method} ${c.path}`)
 
-  const FREE: Access = { plan: "free", endsAt: null, renewsAt: null, paid: false, trips: 1, people: 0, maps: "open", ratings: false, sky: { max: 1, left: 1, per: "once" }, mustConfirm: false }
+  const FREE: Access = { plan: "free", endsAt: null, renewsAt: null, paid: false, passEndsAt: null, trips: 1, people: 0, maps: "open", ratings: false, sky: { max: 1, left: 1, per: "once" }, mustConfirm: false }
   const outboxKeys = () => [...Array(localStorage.length)].map((_, i) => localStorage.key(i)).filter((k) => k?.startsWith("skyhop:outbox"))
 
   test("on Free, the trip is sent to the server like on any plan", async () => {

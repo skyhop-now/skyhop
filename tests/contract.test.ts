@@ -52,6 +52,7 @@ const inside = (id: string): Call[] => [
 ]
 const outside: Call[] = [
   ["POST", "/payments/checkout", { plan: "plus", every: "month" }],
+  ["POST", "/payments/checkout", { pass: "trip" }],
   ["POST", "/payments/portal"],
   ["POST", "/payments/check"],
   ["GET", "/me"],
@@ -592,6 +593,8 @@ describe("the tables", () => {
     await ok(who.send("PUT", "/me/avatar", PNG, { "Content-Type": "image/png" }))
     await ok(who.patch("/me/settings", { sidebarWidth: 300 }))
     await app.db.insert(schema.subscription).values({ userId: who.id, plan: "plus" })
+    await app.db.insert(schema.tripPass).values({ userId: who.id, expiresAt: new Date(Date.now() + 86_400_000) })
+    await app.db.insert(schema.tripPassOrder).values({ polarOrderId: who.id, userId: who.id, purchasedAt: new Date() })
     // Counts what they asked. The free try, which stays, is in plans.test.ts.
     const answer = await who.post("/chat", { question: "Where do locals eat?", language: "en", trip: { places: [], days: [] } })
     expect(answer.status).toBe(200)

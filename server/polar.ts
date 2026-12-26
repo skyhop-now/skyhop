@@ -23,6 +23,9 @@ function connection() {
 
 export const canPay = () => connection() !== null
 
+/** Polar's id for the one-time Trip Pass. Empty: the pass isn't sold, and nothing about it is shown. */
+export const tripPassProduct = () => setting("POLAR_TRIP_PASS_PRODUCT")
+
 /** Asks Polar. Null when what's asked for isn't there, or doesn't fit. What it answers is never passed on or logged: it's about a person. */
 async function ask<T>(method: string, path: string, body?: object): Promise<T | null> {
   const to = connection()
@@ -87,6 +90,37 @@ export async function checkoutPage({ plan, every, who, site, ip }: Checkout) {
   if (!made) throw new ApiFailure("unavailable", NOT_ANSWERING)
   return made.url
 }
+
+/** Polar's page to buy a Trip Pass. Refuses when the product isn't set: then the pass isn't for sale. */
+export async function checkoutPass({ who, site, ip }: Omit<Checkout, "plan" | "every">) {
+  const product = tripPassProduct()
+  if (!product) throw new ApiFailure("unavailable", "The Trip Pass isn't on sale.")
+  const made = await ask<{ url: string }>("POST", "/checkouts/", {
+    products: [product],
+    external_customer_id: who.id,
+    ...(ip && { customer_ip_address: ip }),
+    success_url: `${site}/app?paid`,
+    return_url: `${site}/app`,
+  })
+  if (!made) throw new ApiFailure("unavailable", NOT_ANSWERING)
+  return made.url
+}
+
+export type PolarOrder = {
+  id: string
+  paid: boolean
+  status: string
+  billing_reason: string
+  created_at: string
+  product_id: string | null
+  subscription_id: string | null
+  refunded_amount: number
+  customer: { external_id: string | null }
+  product: { id: string; is_recurring: boolean } | null
+}
+
+/** One order, as Polar has it now. Null when it isn't there. */
+export const orderById = (id: string) => ask<PolarOrder>("GET", `/orders/${encodeURIComponent(id)}`)
 
 /** The address of Polar's page for changing plan or card, cancelling, and invoices. It signs them in, so it's never kept. */
 export async function portalPage(userId: string, site: string) {

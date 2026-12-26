@@ -7,7 +7,7 @@ import { ApiFailure, forLog, type Deps, type Env } from "./http.js"
 import { authConfig } from "./auth.js"
 import { startMacSignIn } from "./mac.js"
 import { metricsConfig } from "./metrics.js"
-import { sellsPlans } from "./plans.js"
+import { sellsPlans, sellsTripPass } from "./plans.js"
 import { requireUser, sameOrigin } from "./session.js"
 import { avatars } from "./routes/avatars.js"
 import { chat } from "./routes/chat.js"
@@ -38,7 +38,7 @@ export function createApp({ db, auth }: Deps) {
     await db.select({ id: user.id }).from(user).limit(1)
     return c.json({ ok: true })
   })
-  app.get("/config", (c) => c.json({ ...authConfig(), payments: sellsPlans(), metrics: metricsConfig(c.req.raw.headers) } satisfies Config))
+  app.get("/config", (c) => c.json({ ...authConfig(), payments: sellsPlans(), tripPass: sellsTripPass(), metrics: metricsConfig(c.req.raw.headers) } satisfies Config))
   app.get("/auth/mac/start", startMacSignIn)
   app.on(["GET", "POST"], "/auth/*", (c) => auth.handler(c.req.raw))
 

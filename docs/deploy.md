@@ -215,14 +215,16 @@ Two things outside the code decide what Free costs and how well it works:
 
    | External ID | Every | Price |
    | --- | --- | --- |
-   | `plus-month` | month | 39.99 |
-   | `plus-year` | year | 399.90 |
-   | `premium-month` | month | 59.99 |
-   | `premium-year` | year | 599.90 |
+   | `plus-month` | month | 24.99 |
+   | `plus-year` | year | 249.90 |
+   | `premium-month` | month | 39.99 |
+   | `premium-year` | year | 399.90 |
 
-2. Make an access token with exactly `checkouts:write`, `customer_sessions:write` and `customers:write`. That's `POLAR_ACCESS_TOKEN`.
-3. Add a webhook to `https://your-site/api/payments/webhook`, format **Raw**, with the events `customer.state_changed` and `subscription.updated`. Its secret is `POLAR_WEBHOOK_SECRET`.
+   The site shows these amounts from `shared/prices.ts`. Polar is what people are charged: keep the two the same.
+2. Make an access token with `checkouts:write`, `customer_sessions:write`, `customers:write` and `orders:read`. That's `POLAR_ACCESS_TOKEN`. `orders:read` is needed for the Trip Pass.
+3. Add a webhook to `https://your-site/api/payments/webhook`, format **Raw**, with the events `customer.state_changed`, `subscription.updated`, `order.paid`, `order.refunded` and `order.updated`. Its secret is `POLAR_WEBHOOK_SECRET`.
 4. In Vercel, add both for **Production** and redeploy. Leave `POLAR_ENVIRONMENT` empty: with `sandbox`, the live site refuses to sell, as test cards would give everyone a plan.
+5. Optional: a one-time Trip Pass, $29, Plus for 30 days. Create that product in Polar (not a subscription). Put its product id in Vercel as `POLAR_TRIP_PASS_PRODUCT` and redeploy. Until that setting is there, the pass is hidden on the pricing page, refused at checkout, and not granted. A second pass adds 30 days from the later of the purchase and when the current one ends. A refund rebuilds the end from the orders that remain.
 
 To try it on your own computer, put a sandbox token and `POLAR_ENVIRONMENT=sandbox` in `.env.local`, with the secret from `polar webhook listen --print-secret`. While the dev server runs, keep this open too:
 
