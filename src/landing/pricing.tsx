@@ -22,9 +22,10 @@ const PLANS = [
     price: 0,
     action: msg("Start For Free"),
     included: [
-      { title: msg("Plan on the map"), text: msg("Sort places into days and get the best route.") },
-      { title: msg("One try with Sky, the AI"), text: msg("Ask once and see what locals recommend.") },
-      { title: msg("No saving"), text: msg("Your trip isn't kept when you leave."), missing: true },
+      { title: msg("Plan on the map"), text: msg("Sort places into days and get the best route, on OpenStreetMap.") },
+      { title: msg("Save one trip"), text: msg("Come back to it any time, on any device.") },
+      { title: msg("Join a friend's trip"), text: msg("Plan together in a trip hosted by someone on Plus or Premium.") },
+      { title: msg("One try with Sky, the AI"), text: msg("Ask once. Sky plans up to 3 days from what locals recommend.") },
     ],
   },
   {
@@ -36,9 +37,10 @@ const PLANS = [
     recommended: true,
     included: [
       { title: msg("Everything in Free"), text: msg("The map, your days and the best routes.") },
-      { title: msg("Save your trip"), text: msg("Come back to it any time, on any device.") },
-      { title: msg("Plan together, live"), text: msg("Up to 5 people in a trip, each with Plus or Premium. Changes and invitations show within 3 seconds.") },
-      { title: msg("More of Sky, the AI"), text: msg("Keep asking, up to a usage limit.") },
+      { title: msg("Google Maps, ratings and photos"), text: msg("Find every small place and see what people think of it.") },
+      { title: msg("Save up to 100 trips"), text: msg("Come back to them any time, on any device.") },
+      { title: msg("Host trips for 5 people"), text: msg("Your guests join for free. Changes and invitations show within 3 seconds.") },
+      { title: msg("100 questions for Sky a month"), text: msg("Sky plans up to 7 days at once.") },
     ],
   },
   {
@@ -48,10 +50,10 @@ const PLANS = [
     price: 59.99,
     action: msg("Get Premium"),
     included: [
-      { title: msg("Everything in Plus"), text: msg("Saving, Sky and planning together with up to 5 people.") },
-      { title: msg("Instant updates"), text: msg("Changes and invitations show at once. In a trip you host, also for everyone on Plus.") },
+      { title: msg("Everything in Plus"), text: msg("Google Maps, saving and Sky's 7-day trips.") },
+      { title: msg("Host trips for 10 people"), text: msg("Your guests join for free.") },
+      { title: msg("Instant updates"), text: msg("Changes show at once for everyone in a trip you host. Invitations reach you at once.") },
       { title: msg("Unlimited Sky, the AI"), text: msg("Ask as much as you like, within fair use.") },
-      { title: msg("Unlimited saving"), text: msg("Keep every place, day and note.") },
     ],
   },
 ]

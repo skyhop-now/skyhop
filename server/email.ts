@@ -20,3 +20,12 @@ export const sendPasswordReset = (to: string, link: string) =>
     `Choose a new password here:\n${link}\n\nThe link works for one hour. If you didn't ask for this, ignore this email.`,
     `<p>Choose a new password for SkyHop.</p><p><a href="${link}">Reset password</a></p><p>The link works for one hour. If you didn't ask for this, ignore this email.</p>`,
   )
+
+/** `link` is ours too. */
+export const sendConfirmation = (to: string, link: string) =>
+  send(
+    to,
+    "Confirm your email address for SkyHop",
+    `Confirm your email address here:\n${link}\n\nThen Sky, SkyHop's AI, can answer your questions. The link works for one day. If you didn't sign up for SkyHop, ignore this email.`,
+    `<p>Confirm your email address, and Sky, SkyHop's AI, can answer your questions.</p><p><a href="${link}">Confirm email address</a></p><p>The link works for one day. If you didn't sign up for SkyHop, ignore this email.</p>`,
+  )

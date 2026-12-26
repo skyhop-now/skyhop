@@ -38,7 +38,7 @@ delete that folder to start over. Google, Apple and password reset emails need k
 - **Distances** — select a place to see straight-line distances to every other pin.
 - **Import and export** — the ⋯ menu beside the trip's name saves the whole itinerary as a file. Importing it in another
   browser replaces what's there and shows the same trip: places, notes, days, routes, and the tab and sections you had open.
-- **Plan together** — *Send Itinerary* in the same menu invites someone by their user ID, which is in their settings, or by the email address of their SkyHop account. They see a red number on their ⋯ menu, and *Accept Invitation* there puts the trip among theirs, for both to change; *Decline* removes it. Everyone in it needs Plus or Premium. Or press *Create Code* there and share it: whoever types it under *Join Itinerary* within 24 hours is in. Up to 5 people. Their pictures are beside the trip's name, with a green dot on those who have it open now. What the others change shows by itself within a few seconds. *Stop Sharing* makes it only the host's again.
+- **Plan together** — *Send Itinerary* in the same menu invites someone by their user ID, which is in their settings, or by the email address of their SkyHop account. They see a red number on their ⋯ menu, and *Accept Invitation* there puts the trip among theirs, for both to change; *Decline* removes it. Only the host needs Plus or Premium: guests join on any plan. Or press *Create Code* there and share it: whoever types it under *Join Itinerary* within 24 hours is in. Up to 5 people on Plus and 10 on Premium, by the host's plan. Their pictures are beside the trip's name, with a green dot on those who have it open now. What the others change shows by itself within a few seconds. *Stop Sharing* makes it only the host's again.
 - **Several itineraries** — the same menu also starts a new itinerary, and renames or deletes the open one. The arrow beside its name switches between the ones you have. Deleting your only itinerary leaves you with an empty planner. Click its name at the top to rename it too.
 - **Language** — switch between English, Traditional Chinese and Spanish at the top right of the map; your account remembers it. Place names you've saved stay as they are.
 - **Accounts** — your name at the bottom of the sidebar opens your profile and logs you out.
@@ -69,7 +69,8 @@ The free plan covers 3,000 credits a day: a search request costs 1, and hotels o
 
 Without a Google key, search uses OpenStreetMap (Geoapify or Photon while typing, plus Nominatim on Enter), preferring places near
 what the map shows. It still misses many businesses, English names and misspellings.
-With a Google key, the app uses Google Places search and a Google map instead.
+With a Google key, the app uses Google Places search and a Google map instead. Once the plans are on, only Plus and Premium get those, with Google's ratings, photos and reviews;
+Free stays on OpenStreetMap, and uses Google only to find the places of Sky's one answer.
 
 1. In [Google Cloud Console](https://console.cloud.google.com), create a project and add billing.
 2. Enable **Maps JavaScript API** and **Places API (New)**.
@@ -95,7 +96,7 @@ the server (`server/fares.ts`). For the live site, add it in Vercel too: [Going 
 
 Sky finds places that people recommend on TikTok, YouTube and Instagram, and pins them on the map. Each itinerary has its
 own chats, kept in the browser until they're deleted or you log out. Ask for a place by name ("take me to Morrison Academy in Taichung") and it goes straight to the map, without searching
-what people post. Tell it to add places ("add the second one to day 2") and they're saved. Ask it to plan ("plan 3 days in Osaka", up to 7 days) and it makes a category for the trip,
+what people post. Tell it to add places ("add the second one to day 2") and they're saved. Ask it to plan ("plan 3 days in Osaka", up to 7 days, or 3 on Free) and it makes a category for the trip,
 fills your days with sights, lunch and dinner, and works out the routes, while the sidebar shows them come in one by one. Ask for something more ("now add a nice restaurant") and it picks one that fits the plan, on the right day.
 
 Sky also changes what's there, when you ask: remove, move or swap places, reorder or swap days, rename things, or clear it all ("drop the museum and make day 2 lighter"). A place is only replaced once

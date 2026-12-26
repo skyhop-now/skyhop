@@ -2,7 +2,7 @@ import { Hono } from "hono"
 import { AskSky, type SkyEvent } from "../../shared/api.js"
 import { ApiFailure, body, forLog, type Env, ipOf } from "../http.js"
 import { count } from "../metrics.js"
-import { accessOf, spendQuestion } from "../plans.js"
+import { accessOf, spendQuestion, tripDaysOf } from "../plans.js"
 import { askSky } from "../sky.js"
 import { firstLeg, passFor, takePass } from "../sky-legs.js"
 
@@ -24,6 +24,7 @@ chat.post("/", async (c) => {
     // The names PostHog knows, so that it can work out what Sky costs.
     count("$ai_generation", user.id, headers, { $ai_trace_id: trace, $ai_provider: "gemini", $ai_model: model, $ai_input_tokens: read, $ai_output_tokens: wrote, $ai_latency: seconds }),
     { at, passFor: (leg) => passFor(user.id, asked.question, leg) },
+    await tripDaysOf(db, user.id),
   )
   // Vercel sets the first itself and drops what a visitor sends, so it can't be made up.
   const ip = ipOf(c)
