@@ -24,7 +24,7 @@ const BY_CODE: Record<ErrorCode, Message> = {
   too_large: "That's too big to save.",
   limit_reached: "There's no room for more.",
   plan_required: "You need Plus or Premium for this.",
-  unconfirmed: "Confirm your email address to ask Sky.",
+  unconfirmed: "Confirm your email address to ask Sky again.",
   unavailable: "SkyHop isn't answering. Try again in a minute.",
   internal: "Something went wrong on our side. Try again.",
 }

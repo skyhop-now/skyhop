@@ -7,8 +7,8 @@ import { ApiFailure, forLog } from "./http.js"
 import { countOf, countOne, dailyLimit, inbox, scrambled, today, uncountOne } from "./usage.js"
 
 /**
- * Confirming an email address. Signing up and planning never wait for it: only Sky does, for people who don't pay, as
- * each of its answers costs money and an address is otherwise free to make up. Better Auth makes and checks the link.
+ * Confirming an email address. Signing up and planning never wait for it: only Sky does, after one answer, for people
+ * who don't pay, as each of its answers costs money and an address is otherwise free to make up. Better Auth makes and checks the link.
  */
 
 /** How long a link works, in seconds. */

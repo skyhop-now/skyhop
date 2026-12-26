@@ -1,4 +1,4 @@
-/** Confirming an email address: only Sky waits for it, and only for people who don't pay. */
+/** Confirming an email address: Sky answers once, then waits, and only for people who don't pay. */
 import { createEmailVerificationToken } from "better-auth/api"
 import { eq, like } from "drizzle-orm"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
@@ -43,17 +43,94 @@ afterEach(() => {
 })
 
 describe("someone who doesn't pay", () => {
-  test("signs up as before, gets one email, and Sky waits without counting anything", async () => {
+  test("signs up as before, gets one email, and Sky answers once before it waits", async () => {
     const t = await sender()
     const who = await signUp(t)
     await mailed(1)
     expect(sent()[0].to).toBe(who.email)
     const me = await getMe(who)
     expect(me.access).toMatchObject({ plan: "free", mustConfirm: true, sky: { left: 1 } })
-    // Asking again and again doesn't use up anything either.
+    expect(await ask(who)).toBe(200)
+    expect((await getMe(who)).access).toMatchObject({ mustConfirm: true, sky: { left: 0 } })
+    // Asking again waits for the address, and doesn't count anything more.
+    const counted = await skyCounts(t)
     for (let i = 0; i < 3; i++) expect(await ask(who)).toBe("403 unconfirmed")
-    expect(await skyCounts(t)).toBe(0)
+    expect(await skyCounts(t)).toBe(counted)
+    expect((await getMe(who)).access.sky?.left).toBe(0)
+  })
+
+  test("asking many times at once still gets only that one answer", async () => {
+    const t = await sender()
+    const who = await signUp(t)
+    const answers = await Promise.all(Array.from({ length: 8 }, () => ask(who)))
+    expect(answers.filter((status) => status === 200)).toHaveLength(1)
+    expect(answers.filter((status) => status === "403 unconfirmed")).toHaveLength(7)
+    expect((await getMe(who)).access.sky?.left).toBe(0)
+  })
+
+  test("that one answer uses the free try, so confirming doesn't give another on Free", async () => {
+    const t = await sender()
+    const who = await signUp(t)
+    await mailed(1)
+    expect(await ask(who)).toBe(200)
+    await ok(who.get(`/auth/verify-email?token=${tokenTo(who.email)}`))
+    expect((await getMe(who)).access).toMatchObject({ mustConfirm: false, sky: { left: 0 } })
+    expect(await ask(who)).toBe("402 plan_required")
+  })
+
+  test("a new account with the same inbox doesn't get another answer before confirming", async () => {
+    const t = await sender()
+    const name = uid().slice(0, 8)
+    const first = await signUp(t, `ann.${name}@gmail.com`)
+    expect(await ask(first)).toBe(200)
+    await ok(first.post("/auth/delete-user", { password: PASSWORD }))
+    const again = await signUp(t, `an.n${name}+2@gmail.com`)
+    expect((await getMe(again)).access.mustConfirm).toBe(true)
+    expect(await ask(again)).toBe("403 unconfirmed")
+    const kept = await t.db.select().from(usage)
+    expect(JSON.stringify(kept)).not.toContain(name)
+    expect(kept.filter((u) => u.key.startsWith("sky-before-confirm:")).every((u) => u.userId === null)).toBe(true)
+  })
+
+  test("the one answer still counts toward the network and unpaid limits", async () => {
+    const t = await sender()
+    const from = { "X-Forwarded-For": "2001:db8:4:4::1" }
+    const statuses = []
+    for (let i = 0; i < 6; i++) {
+      const person = await signUp(t)
+      const res = await person.send("POST", "/chat", QUESTION, from)
+      const text = await res.text()
+      statuses.push(res.status === 200 ? 200 : `${res.status} ${(JSON.parse(text) as ApiError).error.code}`)
+    }
+    expect(statuses).toEqual([200, 200, 200, 200, 200, "422 limit_reached"])
+    await t.db.delete(usage).where(like(usage.key, "sky-unpaid"))
+    await t.db.insert(usage).values({ key: "sky-unpaid", period: new Date().toISOString().slice(0, 10), count: 200 })
+    const other = await signUp(t)
+    expect(await ask(other)).toBe("422 limit_reached")
+    // Being turned away didn't use up their one answer.
+    await t.db.delete(usage).where(like(usage.key, "sky-unpaid"))
+    expect(await ask(other)).toBe(200)
+    expect(await ask(other)).toBe("403 unconfirmed")
+  })
+
+  test("a try before confirming isn't used up when Sky fails", async () => {
+    const t = await sender()
+    const who = await signUp(t)
+    vi.stubEnv("GEMINI_API_KEY", "x")
+    vi.stubEnv("MONID_API_KEY", "x")
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.stubGlobal("fetch", async (url: unknown) => {
+      if (String(url).includes("api.resend.com")) return Response.json({ id: "1" })
+      return new Response("", { status: 400 })
+    })
+    expect(await ask(who)).toBe(200)
     expect((await getMe(who)).access.sky?.left).toBe(1)
+    vi.stubEnv("GEMINI_API_KEY", "")
+    vi.stubEnv("MONID_API_KEY", "")
+    vi.stubGlobal("fetch", mail)
+    expect(await ask(who)).toBe(200)
+    expect(await ask(who)).toBe("403 unconfirmed")
   })
 
   test("is served once the link was opened, which works once and logs nobody in", async () => {
@@ -100,6 +177,7 @@ describe("someone who doesn't pay", () => {
     const t = await sender()
     const who = await signUp(t)
     expect((await getMe(who)).access).toMatchObject({ plan: null, mustConfirm: true })
+    expect(await ask(who)).toBe(200)
     expect(await ask(who)).toBe("403 unconfirmed")
     // Everything else works as it did.
     await newItinerary(who)
@@ -116,8 +194,9 @@ describe("nobody else waits", () => {
       await t.db.insert(subscription).values({ userId: who.id, plan })
       expect((await getMe(who)).access).toMatchObject({ plan, mustConfirm: false })
       expect(await ask(who), plan).toBe(200)
-      // Until it ends.
+      // Until it ends. Then Sky still answers once, and waits after that.
       await t.db.update(subscription).set({ endsAt: new Date(Date.now() - 1000) }).where(eq(subscription.userId, who.id))
+      expect(await ask(who), plan).toBe(200)
       expect(await ask(who), plan).toBe("403 unconfirmed")
     }
   })

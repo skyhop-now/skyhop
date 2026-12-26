@@ -769,6 +769,7 @@ export const zh = {
   "That's a lot of questions in one hour. Try again a little later.": "這一小時的提問次數太多了，請稍後再試。",
   "Too many free tries from this network today. Try again tomorrow.": "今天這個網路的免費體驗次數太多了，請明天再試。",
   "Confirm your email address to ask Sky.": "請先確認你的電子郵件地址，才能向 Sky 提問。",
+  "Confirm your email address to ask Sky again.": "請確認你的電子郵件地址，才能再向 Sky 提問。",
   "That's enough emails for one day. Check your spam folder, or try again tomorrow.": "今天寄出的信已經夠多了。請查看垃圾郵件匣，或明天再試。",
   "Couldn't send the email. Try again in a minute.": "無法寄出電子郵件，請過一分鐘再試。",
   "Send Email Again": "重新寄送電子郵件",

@@ -773,6 +773,7 @@ export const es: Record<keyof typeof zh, string> = {
   "That's a lot of questions in one hour. Try again a little later.": "Son muchas preguntas para una hora. Inténtalo de nuevo un poco más tarde.",
   "Too many free tries from this network today. Try again tomorrow.": "Demasiadas pruebas gratis desde esta red hoy. Inténtalo de nuevo mañana.",
   "Confirm your email address to ask Sky.": "Confirma tu correo electrónico para preguntarle a Sky.",
+  "Confirm your email address to ask Sky again.": "Confirma tu correo electrónico para preguntarle a Sky otra vez.",
   "That's enough emails for one day. Check your spam folder, or try again tomorrow.": "Ya son suficientes correos por hoy. Revisa tu carpeta de spam o inténtalo de nuevo mañana.",
   "Couldn't send the email. Try again in a minute.": "No se pudo enviar el correo. Inténtalo de nuevo en un minuto.",
   "Send Email Again": "Enviar correo de nuevo",
