@@ -53,7 +53,7 @@ const PLANS = [
       { title: msg("Everything in Plus"), text: msg("Google Maps, saving and Sky's 7-day trips.") },
       { title: msg("Host trips for 10 people"), text: msg("Your guests join for free.") },
       { title: msg("Instant updates"), text: msg("Changes show at once for everyone in a trip you host. Invitations reach you at once.") },
-      { title: msg("Unlimited Sky, the AI"), text: msg("Ask as much as you like, within fair use.") },
+      { title: msg("Unlimited within fair use"), text: msg("Ask as much as you like, for one person planning their own trips.") },
     ],
   },
 ]
@@ -127,7 +127,7 @@ export function Pricing({ className }: { className?: string }) {
         </TabsContent>
       </Tabs>
       <p className="mt-5 text-xs text-muted-foreground">
-        {t("Unlimited is for one person planning their own trips.")}{" "}
+        {t("Unlimited within fair use is for one person planning their own trips.")}{" "}
         <a href="/terms#fair-use" className="underline underline-offset-3 hover:text-foreground">
           {t("Fair use")}
         </a>

@@ -155,6 +155,9 @@ function TurnView({ turn, step, sky }: { turn: Turn; step: Message | null; sky: 
           </Button>
         </div>
       )}
+      {!step && isLast && access?.fairUse?.warn && !access.fairUse.capped && (
+        <p className="text-xs text-muted-foreground">{t("You've used a lot of Sky this month. That's still within fair use, and it starts again next month.")}</p>
+      )}
     </div>
   )
 }

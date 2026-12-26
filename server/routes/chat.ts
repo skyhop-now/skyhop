@@ -1,5 +1,6 @@
 import { Hono } from "hono"
 import { AskSky, type SkyEvent } from "../../shared/api.js"
+import { addCost, capAnswer, geminiNanos, mapsNanos, overCap } from "../cost.js"
 import { ApiFailure, body, forLog, type Env, ipOf } from "../http.js"
 import { count } from "../metrics.js"
 import { accessOf, spendQuestion, tripDaysOf } from "../plans.js"
@@ -20,15 +21,30 @@ chat.post("/", async (c) => {
   const at = isNext ? await takePass(db, user.id, asked) : firstLeg()
   // One question in the metrics too.
   const trace = at.id
-  const events = askSky(db, asked, left.signal, ({ model, read, wrote, seconds }) =>
-    // The names PostHog knows, so that it can work out what Sky costs.
-    count("$ai_generation", user.id, headers, { $ai_trace_id: trace, $ai_provider: "gemini", $ai_model: model, $ai_input_tokens: read, $ai_output_tokens: wrote, $ai_latency: seconds }),
+  let read = 0
+  let wrote = 0
+  const events = askSky(
+    db,
+    asked,
+    left.signal,
+    (used) => {
+      read += used.read
+      wrote += used.wrote
+      // The names PostHog knows, so that it can work out what Sky costs.
+      count("$ai_generation", user.id, headers, { $ai_trace_id: trace, $ai_provider: "gemini", $ai_model: used.model, $ai_input_tokens: used.read, $ai_output_tokens: used.wrote, $ai_latency: used.seconds })
+    },
     { at, passFor: (leg) => passFor(user.id, asked.question, leg) },
     await tripDaysOf(db, user.id),
   )
+  const access = await accessOf(db, user)
+  // A new question waits at the cap. A leg of one already under way goes on, so an answer is never cut off.
+  if (!isNext && (await overCap(db, user.id, access.plan))) {
+    count("hit a limit", user.id, headers, { why: "fair use" })
+    return politeCap(asked.language)
+  }
   // Vercel sets the first itself and drops what a visitor sends, so it can't be made up.
   const ip = ipOf(c)
-  const { giveBack, plan } = await (isNext ? { giveBack: async () => {}, plan: (await accessOf(db, user)).plan } : spendQuestion(db, user, ip).catch((e: unknown) => {
+  const { giveBack, plan } = await (isNext ? { giveBack: async () => {}, plan: access.plan } : spendQuestion(db, user, ip).catch((e: unknown) => {
     // Our own words, so they say which limit it was.
     if (e instanceof ApiFailure) count("hit a limit", user.id, headers, { why: e.message })
     throw e
@@ -37,6 +53,14 @@ chat.post("/", async (c) => {
   if (!isNext) count("asked Sky", user.id, headers, { ...about, files: asked.files.length, places: asked.trip.places.length, days: asked.trip.days.length, first: asked.earlier.length === 0 })
   const from = Date.now()
   let spots = 0
+  let lookups = 0
+  let saved = false
+  const saveCost = async () => {
+    if (saved) return
+    saved = true
+    const nanos = geminiNanos(read, wrote) + mapsNanos(lookups, access.ratings)
+    await addCost(db, user.id, nanos).catch((e: unknown) => console.error("chat:", forLog(e)))
+  }
   const ended = (how: string) => count("Sky finished", user.id, headers, { ...about, how, spots, seconds: Math.round((Date.now() - from) / 1000) })
   let gotSomething = isNext
   /** The browser comes back for the rest. */
@@ -48,16 +72,23 @@ chat.post("/", async (c) => {
       try {
         const { done, value } = await events.next()
         if (done) {
+          await saveCost()
           controller.close()
           if (!goesOn) ended("answered")
         } else {
-          if (value.type === "spots") spots += value.spots.length
+          if (value.type === "spots") {
+            spots += value.spots.length
+            lookups += value.spots.length
+          }
+          if (value.type === "stop") lookups += 1
+          if (value.type === "add") lookups += value.places.length
           if (value.type === "use" && value.next) goesOn = true
           gotSomething ||= ["answer", "spots", "edit", "hotels", "use"].includes(value.type)
           controller.enqueue(line(value))
         }
       } catch (e) {
         if (left.signal.aborted) return
+        await saveCost()
         // It went wrong here before they got anything, so it doesn't count. Leaving early does.
         if (!gotSomething) await giveBack().catch((e: unknown) => console.error("chat:", forLog(e)))
         // Too late for an error status.
@@ -72,7 +103,21 @@ chat.post("/", async (c) => {
       left.abort()
       ended("stopped")
       await events.return(undefined)
+      await saveCost()
     },
   })
   return c.body(stream, 200, { "Content-Type": "application/x-ndjson; charset=utf-8", "X-Accel-Buffering": "no" })
 })
+
+/** Sky says the cap is reached, as an answer, so the chat can show it the way it shows anything else Sky says. */
+function politeCap(language: "en" | "zh" | "es") {
+  const lines: SkyEvent[] = [
+    { type: "start", sample: false },
+    { type: "answer", text: capAnswer(language) },
+    { type: "done" },
+  ]
+  return new Response(lines.map((event) => `${JSON.stringify(event)}\n`).join(""), {
+    status: 200,
+    headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "X-Accel-Buffering": "no", "Cache-Control": "no-store" },
+  })
+}

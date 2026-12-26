@@ -3,6 +3,7 @@ import { LIMITS, TRIP_DAYS, TRIP_DAYS_FREE, type Access, type Plan } from "../sh
 import type { Db, Tx } from "./db/client.js"
 import { itinerary, subscription, user } from "./db/schema.js"
 import { mustConfirm } from "./confirm.js"
+import { fairUseOf } from "./cost.js"
 import { ApiFailure } from "./http.js"
 import { count } from "./metrics.js"
 import { canPay, paidBy } from "./polar.js"
@@ -54,7 +55,7 @@ const HOST_NOT_THIS_ONE = "This itinerary can't be changed until its host gets P
 const NO_HOSTING = "Get Plus or Premium to invite people to your itinerary."
 const HOST_FULL = "This itinerary's host can't add anyone right now."
 const TRIED = "You've used your free try with Sky. Get Plus or Premium to keep asking."
-const MONTH_USED = "You've reached this month's limit for Sky. It starts again next month, and Premium has no limit."
+const MONTH_USED = "You've reached this month's limit for Sky. It starts again next month, and Premium is unlimited within fair use."
 const DAY_USED = "That's a lot of questions for one day. Try again tomorrow."
 const HOUR_USED = "That's a lot of questions in one hour. Try again a little later."
 const NETWORK_USED = "Too many free tries from this network today. Try again tomorrow."
@@ -179,6 +180,7 @@ export async function accessOf(db: Db, who: Person): Promise<Access> {
     ratings,
     sky: sky && { max: sky.max, per: sky.per, left: Math.max(0, sky.max - (await countOf(db, skyCounter(who, sky.per)))) },
     mustConfirm: !pays(plan) && (await mustConfirm(db, who.id)),
+    fairUse: await fairUseOf(db, who.id, plan),
   }
 }
 

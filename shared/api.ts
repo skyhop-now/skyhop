@@ -517,6 +517,11 @@ export type Access = {
   sky: { max: number; left: number; per: "once" | "day" | "month" } | null
   /** Sky waits until they confirm their email address. Never for someone who pays. */
   mustConfirm: boolean
+  /**
+   * Monthly fair use of Sky, for Plus and Premium. Null when it doesn't apply.
+   * `warn` once this month's estimated cost is high; `capped` once the hard cap is reached. `resets` is when the month starts again.
+   */
+  fairUse: { warn: boolean; capped: boolean; resets: string } | null
 }
 export type Me = { user: User; settings: Settings; access: Access; /** Who they are in the metrics, if there are any. */ code: string | null }
 export type ItinerarySummary = {

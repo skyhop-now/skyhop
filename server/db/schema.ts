@@ -179,6 +179,26 @@ export const usage = pgTable(
   (t) => [primaryKey({ columns: [t.key, t.period] }), index("usage_user_idx").on(t.userId), index("usage_at_idx").on(t.at), check("usage_count_check", sql`${t.count} >= 0`)],
 ).enableRLS()
 
+/**
+ * What Sky is estimated to have cost for one person in one calendar month, in nanodollars (10⁻⁹ USD).
+ * Gemini tokens and the Google Maps lookups of that month's answers. Postgres is the source of truth for the fair-use cap.
+ */
+export const skyCost = pgTable(
+  "sky_cost",
+  {
+    userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    /** A calendar month, `YYYY-MM`, the same period Plus counts its questions in. */
+    period: text("period").notNull(),
+    nanos: bigint("nanos", { mode: "number" }).notNull(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.period] }),
+    check("sky_cost_nanos_check", sql`${t.nanos} >= 0`),
+    check("sky_cost_period_check", sql`${t.period} ~ '^[0-9]{4}-[0-9]{2}$'`),
+  ],
+).enableRLS()
+
 // ---- Trips ----
 // Ids inside an itinerary are only unique there ("stays", "eat" and "destinations" are in every one, and an
 // exported file can be imported twice), so its tables are keyed by (itinerary_id, id).

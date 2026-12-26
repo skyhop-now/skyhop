@@ -207,7 +207,7 @@ Measured with real questions before Sky worked in rounds, gave costs and used th
 | 3 days | 23,000 | 4,000 | about $0.03 | about $0.06 | about $0.30 |
 | 7 days | 36,000 | 9,000 | about $0.06 | about $0.12 | about $0.70 |
 
-So on trips, **looking up places costs the most**, not the AI. It happens in the browser, so the server doesn't count or limit it. Only the number of stops does.
+So on trips, **looking up places costs the most**, not the AI. It happens in the browser, so the server estimates it from the places of each answer (`server/cost.ts`) and adds Gemini's tokens. Plus and Premium have a monthly fair-use cap on that estimate.
 The key is in the page for everyone, also on Free, so someone can call Google with it directly. What limits the bill is set in Google Cloud: the key's restrictions to our site and to the two APIs, and a daily quota ([docs/guide.md](docs/guide.md)).
 
 **What someone on Free can still cost**
@@ -232,6 +232,7 @@ The key is in the page for everyone, also on Free, so someone can call Google wi
 | `KEEP_MS`, `DAY_MS` | `server/monid.ts` | Searches are kept for a week and shared by everyone. A day for events. `privacy.html` says so |
 | `RATING_FIELDS` | `src/lib/ratings.ts` | Ratings make finding a place dearer. Only asked for on Plus and Premium (`showsRatings`) |
 | `PER_HOUR`, `PER_DAY`, `UNPAID_PER_DAY` | `server/plans.ts` | 60 an hour and 200 a day for each person, 200 a day for all who don't pay |
+| `PRICES`, `FAIR_USE` | `server/cost.ts` | Gemini $0.75/$3.75 per million tokens, $1.50/$7.50 from 2027. Google: Details $17 or $20 per 1,000, photos $7. Premium warns at $14.50 and stops at $25.75, $28.95 from 2027. Plus stops at three fifths of that |
 | `PER_INBOX`, `PER_DAY` | `server/confirm.ts` | 5 confirmation emails a day to one inbox, 200 a day to everyone. Resend counts each one |
 
 A week's plan counts as **one question**, like "do I need cash?", though it costs many times more. PostHog gets the tokens of every Gemini call (`$ai_generation`), but not what Monid and Google Maps cost.
@@ -240,7 +241,7 @@ A week's plan counts as **one question**, like "do I need cash?", though it cost
 
 | | Free | Plus | Premium |
 | --- | --- | --- | --- |
-| Questions for Sky | 1, ever, once the email address is confirmed | 100 a month | No set number |
+| Questions for Sky | 1, ever, once the email address is confirmed | 100 a month, and a fair-use cost cap | Unlimited within fair use |
 | Days Sky plans at once | 3 (`TRIP_DAYS_FREE`) | 7 | 7 |
 | Saves trips | 1 | Up to 100 (`LIMITS.itineraries`) | Up to 100 |
 | Joins someone's trip as a guest | Yes | Yes | Yes |
@@ -260,6 +261,7 @@ A week's plan counts as **one question**, like "do I need cash?", though it cost
 - A plan's button on the landing page opens Polar's page itself (`buy` in `src/lib/purchase.ts`). Only someone who isn't logged in sees the login page, and goes on to pay from there.
 - Polar must know someone as our customer before its payment page opens (`introduce` in `server/polar.ts`). It otherwise goes by email address, and the plan can end up with somebody else.
 - `ROOM` in `server/sky.ts` is how much goes along with a question. Gemini is paid by how much it reads, so anything new that's sent to it needs a limit there. Every plan, also Premium, stops at 60 questions an hour and 200 a day.
+- **Plus and Premium have a monthly fair-use cost cap** (`server/cost.ts`, table `sky_cost`). Each answer, including a follow-up leg, adds Gemini tokens and an estimate of the Google lookups of its places. A new question at the cap gets a polite answer that says when it starts again; a leg of one already under way is never cut off.
 - Everyone who doesn't pay shares 200 questions a day (`UNPAID_PER_DAY`), so made-up accounts can't run up a large bill.
 - **Whether a trip can be changed goes by its host's plan**, never by a guest's. `changing()` in `server/routes/itineraries.ts` asks `needChangeable` first, so a route that changes a trip outside `changing()` must ask it too. Reading, deleting a whole trip, leaving, declining, Stop Sharing and a `PATCH` with only `display` always work, so nobody loses what they saved before their plan ended.
 - **Free keeps one trip**: the oldest of their own, by when it was made and then by id (`changeable`). Someone back on Free with more can read and delete all of them, change only that one, and make no new one while they have one (`needRoomForTrip`, 422 `limit_reached`). Trips they joined don't count. A summary that can't be changed has `readOnly: true`, and the sidebar says so.
@@ -268,7 +270,7 @@ A week's plan counts as **one question**, like "do I need cash?", though it cost
 - **Free gets OpenStreetMap's map and search, and no Google ratings, photos or reviews.** `access.maps` and `access.ratings` say so, `chooseMaps` in `src/lib/google.ts` applies them once before the planner shows, and the code asks `usesGoogle()`, `showsRatings()` and `findsOnGoogle()`, never the key. Another plan reloads the page, as a page can't swap its map. Nothing on the server pays Google, so there's nothing for it to refuse: see "What a question costs".
 - A place that was kept without a photo is looked up again on a paid plan, so trips made on Free get their photos after an upgrade.
 - **Sky waits for a confirmed email address** from people who don't pay (`mustConfirm` in `server/confirm.ts`, asked in `spendQuestion` before anything is counted, 403 `unconfirmed`). See "Accounts" below.
-- `GET /me` tells the app what's allowed, in `access`: `trips`, `people` (0: can't host), `maps`, `ratings`, `sky` and `mustConfirm`. That's only for showing it. Hiding a button protects nothing: the server must refuse too.
+- `GET /me` tells the app what's allowed, in `access`: `trips`, `people` (0: can't host), `maps`, `ratings`, `sky`, `mustConfirm` and `fairUse`. That's only for showing it. Hiding a button protects nothing: the server must refuse too.
 
 To try them, put `SKYHOP_PLANS=on` in `.env.local` and restart. You're then on Free. To give a local account a plan, stop the dev server and run
 this with the email you signed up with:
