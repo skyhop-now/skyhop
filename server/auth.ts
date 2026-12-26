@@ -6,8 +6,9 @@ import { and, eq, isNotNull, like } from "drizzle-orm"
 import type { Config } from "../shared/api.js"
 import type { Db } from "./db/client.js"
 import * as schema from "./db/schema.js"
-import { CONFIRM_FOR, countConfirmation, uncountConfirmation } from "./confirm.js"
+import { CONFIRM_FOR, ConfirmBudgetUsed, countConfirmation, uncountConfirmation } from "./confirm.js"
 import { canSendEmail, sendConfirmation, sendPasswordReset } from "./email.js"
+import { countResetMail, uncountResetMail } from "./email-budget.js"
 import { afterwards, forLog } from "./http.js"
 import { macSignIn } from "./mac.js"
 import { count } from "./metrics.js"
@@ -127,8 +128,20 @@ export function createAuth(db: Db, { production = process.env.NODE_ENV === "prod
       ...(canSendEmail() && {
         sendResetPassword: async ({ user, url, token }: { user: { email: string }; url: string; token: string }) => {
           // Nobody is told, as that would give away who has an account. Earlier links still work.
-          if (!(await countOne(db, { key: `reset:${scrambled("inbox", inbox(user.email))}`, period: today() }, RESETS_PER_DAY))) return
-          await sendPasswordReset(user.email, `${new URL(url).origin}/login?reset=${token}`)
+          const inboxLimit = { key: `reset:${scrambled("inbox", inbox(user.email))}`, period: today() }
+          if (!(await countOne(db, inboxLimit, RESETS_PER_DAY))) return
+          if (!(await countResetMail(db))) {
+            await uncountOne(db, inboxLimit)
+            return
+          }
+          try {
+            await sendPasswordReset(user.email, `${new URL(url).origin}/login?reset=${token}`)
+          } catch (e) {
+            // One that never went out doesn't use up the day's budget, or their tries.
+            await uncountResetMail(db)
+            await uncountOne(db, inboxLimit)
+            throw e
+          }
         },
       }),
       onPasswordReset: async ({ user }) => {
@@ -145,8 +158,11 @@ export function createAuth(db: Db, { production = process.env.NODE_ENV === "prod
         sendOnSignUp: true,
         expiresIn: CONFIRM_FOR,
         sendVerificationEmail: async ({ user, url, token }: { user: { email: string }; url: string; token: string }) => {
-          // Quietly, like a reset: an account can be made with anyone's address.
-          if (!(await countConfirmation(db, user.email))) return
+          // Quietly for one inbox, like a reset: an account can be made with anyone's address.
+          const counted = await countConfirmation(db, user.email)
+          if (counted === "inbox") return
+          // Asking again says so. Signing up still works: they can plan, and Sky waits.
+          if (counted === "budget") throw new ConfirmBudgetUsed()
           // Our own page asks for it, so a mail scanner that only opens links confirms nothing.
           try {
             await sendConfirmation(user.email, `${new URL(url).origin}/login?confirm=${token}`)

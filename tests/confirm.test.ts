@@ -190,12 +190,47 @@ describe("sending it again", () => {
 
   test("stops for everyone together after a day's worth", async () => {
     const t = await sender()
-    await t.db.insert(usage).values({ key: "confirm-everyone", period: new Date().toISOString().slice(0, 10), count: 200 })
+    await t.db.insert(usage).values({ key: "email-confirm", period: new Date().toISOString().slice(0, 10), count: 70 })
     const who = await signUp(t)
-    expect((await who.post("/me/confirmation", undefined)).status).toBe(422)
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {})
+    const refusal = await who.post("/me/confirmation", undefined)
+    expect([refusal.status, ((await refusal.json()) as ApiError).error]).toEqual([
+      422,
+      { code: "limit_reached", message: "Couldn't send the confirmation email. Try again later." },
+    ])
     expect(mail).not.toHaveBeenCalled()
+    expect(JSON.stringify(quiet.mock.calls)).toContain("confirmation budget used up")
+    quiet.mockRestore()
     // They're in, and can plan.
     expect((await getMe(who)).user.email).toBe(who.email)
+  })
+
+  test("leaves room for a password reset after confirmations used their share", async () => {
+    const t = await sender()
+    const day = new Date().toISOString().slice(0, 10)
+    await t.db.insert(usage).values([
+      { key: "email-confirm", period: day, count: 70 },
+      { key: "email-everyone", period: day, count: 70 },
+    ])
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {})
+    const who = await signUp(t)
+    expect(mail).not.toHaveBeenCalled()
+    await ok(browser(t).post("/auth/request-password-reset", { email: who.email }))
+    await mailed(1)
+    expect(sent()[0].text).toContain("/login?reset=")
+    quiet.mockRestore()
+  })
+
+  test("follows a smaller day's budget from the environment", async () => {
+    vi.stubEnv("SKYHOP_EMAIL_PER_DAY", "10")
+    vi.stubEnv("SKYHOP_EMAIL_CONFIRM_SHARE", "70")
+    const t = await sender()
+    await t.db.insert(usage).values({ key: "email-confirm", period: new Date().toISOString().slice(0, 10), count: 7 })
+    const who = await signUp(t)
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    expect((await who.post("/me/confirmation", undefined)).status).toBe(422)
+    expect(mail).not.toHaveBeenCalled()
+    vi.restoreAllMocks()
   })
 
   test("says so when the email can't be sent, without saying why", async () => {

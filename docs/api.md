@@ -29,7 +29,7 @@ Tables: [`server/db/schema.ts`](../server/db/schema.ts).
 | `GET /auth/mac/start`, `GET /auth/mac/finish`, `POST /auth/mac/exchange` | | | Google and Apple for the [Mac app](https://github.com/skyhop-now/skyhop-mac), through the browser: see `server/mac.ts` |
 | `GET /me` | | `Me` | |
 | `PATCH /me` | `UpdateMe` | `Me` | |
-| `POST /me/confirmation` | | 204 | Sends the email to confirm their address again. 204 also when it's confirmed or not asked for. 422 `limit_reached` after 5 a day for one person or inbox, or 200 a day for everyone. 503 `unavailable` when it couldn't be sent |
+| `POST /me/confirmation` | | 204 | Sends the email to confirm their address again. 204 also when it's confirmed or not asked for. 422 `limit_reached` after 5 a day for one person or inbox, or when today's confirmation share of the email budget is used up. 503 `unavailable` when it couldn't be sent |
 | `PATCH /me/settings` | `UpdateSettings` | `Settings` | Only what's sent changes. `language` is `en`, `zh` or `es`, null until chosen. 404 if `currentItineraryId` isn't theirs |
 | `PUT /me/avatar` | the image itself | `{ image }` | WebP, PNG or JPEG up to 512 KB, checked by content |
 | `GET /me/avatar` | | the image | `ETag`, private cache |

@@ -232,7 +232,8 @@ The key is in the page for everyone, also on Free, so someone can call Google wi
 | `KEEP_MS`, `DAY_MS` | `server/monid.ts` | Searches are kept for a week and shared by everyone. A day for events. `privacy.html` says so |
 | `RATING_FIELDS` | `src/lib/ratings.ts` | Ratings make finding a place dearer. Only asked for on Plus and Premium (`showsRatings`) |
 | `PER_HOUR`, `PER_DAY`, `UNPAID_PER_DAY` | `server/plans.ts` | 60 an hour and 200 a day for each person, 200 a day for all who don't pay |
-| `PER_INBOX`, `PER_DAY` | `server/confirm.ts` | 5 confirmation emails a day to one inbox, 200 a day to everyone. Resend counts each one |
+| `PER_INBOX` | `server/confirm.ts` | 5 confirmation emails a day to one inbox |
+| `SKYHOP_EMAIL_PER_DAY`, `SKYHOP_EMAIL_CONFIRM_SHARE` | `server/email-budget.ts` | 100 emails a day in all, confirmations at most 70% of that, so password resets still go out. Counted in `usage` |
 
 A week's plan counts as **one question**, like "do I need cash?", though it costs many times more. PostHog gets the tokens of every Gemini call (`$ai_generation`), but not what Monid and Google Maps cost.
 
@@ -292,10 +293,10 @@ Shorter, as each file says at its top what it does and why. [docs/guide.md](docs
 **Accounts**
 
 - Better Auth (`server/auth.ts`) does email and password, Google and Apple, and its own limits in the `rate_limit` table. `requireUser` and `sameOrigin` are in `server/session.ts`. `src/lib/auth-client.ts` is the browser's side, with the login pages in `src/login/`.
-- Password reset emails go through Resend (`server/email.ts`), at most 5 a day to one inbox. Without its key there's no reset.
+- Password reset emails go through Resend (`server/email.ts`), at most 5 a day to one inbox. They share a daily budget with confirmation emails, and a share of that budget is kept for them (`server/email-budget.ts`). Without its key there's no reset.
 - **Signing up sends a link to confirm the address**, through Resend too. Nothing waits for it but Sky, and only for people who don't pay. Never asked: Plus and Premium, accounts with Google or Apple, accounts from before migration 0012 (`user.must_confirm` is false for them), and everyone where `RESEND_API_KEY` and `EMAIL_FROM` aren't both set.
   - The link is `/login?confirm=…`, works for 24 hours and logs nobody in. `src/login/confirm-panel.tsx` says how it went. The planner notices on focus and through the `skyhop:confirmed` storage key.
-  - `POST /me/confirmation` sends it again: 5 a day for each person and each inbox, signing up included, and 200 a day for everyone (`server/confirm.ts`). Better Auth's own `/send-verification-email` is off, as it lets anyone send mail to any address.
+  - `POST /me/confirmation` sends it again: 5 a day for each person and each inbox, signing up included, and at most the confirmation share of the day's email budget (`server/email-budget.ts`). When that share is used up, the person is told to try again later. Better Auth's own `/send-verification-email` is off, as it lets anyone send mail to any address.
   - Don't mark old accounts as verified to spare them: `email_verified` is also what lets Google or Apple join an account.
 - `GET /me` gives the person, their settings and `access`. A picture they upload is kept in the database, and others get it at an address that can't be guessed (`server/routes/avatars.ts`, `toPerson`).
 - The Mac app signs in with Google or Apple through the browser, which hands it a one-time code (`server/mac.ts`).

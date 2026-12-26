@@ -108,8 +108,11 @@ Without this, someone who forgets their password can't get back in. It needs a d
 The same two settings also turn on confirming an email address: whoever signs up gets a link, and Sky waits for it from people who don't pay.
 Without them nobody is asked. Accounts from before this are never asked, nor are those with Google or Apple, or with Plus or Premium.
 
-- At most 200 confirmation emails go out a day (`PER_DAY` in `server/confirm.ts`). Resend's free plan sends about 100 a day, resets included:
-  lower the number or get a bigger plan, or a busy day leaves no room for reset emails.
+- Resend's free plan sends about 100 emails a day, confirmations and password resets together. The site keeps to that with a shared daily budget in the database:
+  - `SKYHOP_EMAIL_PER_DAY` is the total. Empty means 100. Raise it if you move to a paid Resend plan.
+  - `SKYHOP_EMAIL_CONFIRM_SHARE` is the percent of that total confirmations may use. Empty means 70, so at most 70 confirmations and at least 30 left for password resets.
+  - When the confirmation share is used up, asking Sky to send the email again says to try again later. Password resets still go out until the day's total is used up.
+  - A bad value is ignored and the default is used. After changing either, redeploy.
 - If these emails land in spam, new people can't use their free question for Sky. Check the domain's records in Resend.
 
 ## Check it

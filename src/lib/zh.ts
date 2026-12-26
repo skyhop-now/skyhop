@@ -771,6 +771,7 @@ export const zh = {
   "Confirm your email address to ask Sky.": "請先確認你的電子郵件地址，才能向 Sky 提問。",
   "That's enough emails for one day. Check your spam folder, or try again tomorrow.": "今天寄出的信已經夠多了。請查看垃圾郵件匣，或明天再試。",
   "Couldn't send the email. Try again in a minute.": "無法寄出電子郵件，請過一分鐘再試。",
+  "Couldn't send the confirmation email. Try again later.": "無法寄出確認信，請稍後再試。",
   "Send Email Again": "重新寄送電子郵件",
   "Email Sent": "已寄出",
   "Your email address is confirmed. Ask Sky again.": "你的電子郵件地址已確認，請再問 Sky 一次。",
