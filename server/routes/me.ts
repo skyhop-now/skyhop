@@ -6,6 +6,7 @@ import type { Db } from "../db/client.js"
 import { avatar, itinerary, user, userSettings } from "../db/schema.js"
 import { ApiFailure, body, notFound, type Env } from "../http.js"
 import { theirs } from "../members.js"
+import { sendAgain } from "../confirm.js"
 import { codeOf } from "../metrics.js"
 import { accessOf } from "../plans.js"
 import { lockUser } from "../session.js"
@@ -30,6 +31,13 @@ me.patch("/", async (c) => {
   const [updated] = await db.update(user).set({ name }).where(eq(user.id, id)).returning(userColumns)
   if (!updated) throw notFound("account")
   return c.json({ user: updated, settings: await readSettings(db, id), access: await accessOf(db, updated), code: codeOf(id) } satisfies Me)
+})
+
+/** Sends the email to confirm their address again. */
+me.post("/confirmation", async (c) => {
+  const { db, auth, user: who } = c.var
+  await sendAgain(db, auth, who, c.req.raw)
+  return c.body(null, 204)
 })
 
 me.patch("/settings", async (c) => {

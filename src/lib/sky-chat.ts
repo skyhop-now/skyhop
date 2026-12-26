@@ -29,6 +29,8 @@ export type Turn = {
   /** How many it found that were already in the trip. */
   planned: number
   error: string
+  /** Refused until they confirm their email address. */
+  unconfirmed?: boolean
   // Chats from before Sky could change a trip have none of these.
   /** Places that were to be replaced, but stayed because the new one couldn't be found. */
   kept?: string[]
