@@ -3,9 +3,11 @@
  * TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres npx vitest run tests/postgres.test.ts
  */
 import { sql } from "drizzle-orm"
-import { beforeAll, describe, expect, it } from "vitest"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import type { Tx } from "../server/db/client.js"
 import { user } from "../server/db/schema.js"
+import { countConfirmMail, countResetMail } from "../server/email-budget.js"
+import { countOf, today } from "../server/usage.js"
 import type { FullItinerary } from "../shared/api.js"
 import { PASSWORD, aDay, aLeg, aPlace, browser, contents, dayOf, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, read, refused, signUp, uid, type TestApp } from "./helpers.js"
 
@@ -15,6 +17,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("on real Postgres", () => {
   let t: TestApp
   beforeAll(async () => {
     t = await makeApp()
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
   })
   const count = async (query: ReturnType<typeof sql>) => Number(((await t.db.execute(query)) as unknown as { rows: { n: string }[] }).rows[0].n)
 
@@ -158,5 +164,60 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("on real Postgres", () => {
       expect(await count(sql`select count(*) n from ${sql.identifier(table)} where itinerary_id = ${mine.id}`), table).toBe(0)
     }
     expect(contents(await read(other, theirs.id))).toEqual(fullTrip())
+  })
+
+  it("lets only the confirmation share through when many sign up at once", async () => {
+    vi.stubEnv("RESEND_API_KEY", "key")
+    vi.stubEnv("EMAIL_FROM", "SkyHop <hello@example.com>")
+    vi.stubEnv("SKYHOP_EMAIL_PER_DAY", "10")
+    vi.stubEnv("SKYHOP_EMAIL_CONFIRM_SHARE", "70")
+    const mail = vi.fn<(url: unknown, init: RequestInit) => Promise<Response>>(async () => Response.json({ id: "1" }))
+    vi.stubGlobal("fetch", mail)
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {})
+    const own = await makeApp()
+    const answers = await Promise.all(times(20, () => browser(own).post("/auth/sign-up/email", { name: "Test person", email: `${uid()}@example.com`, password: PASSWORD })))
+    expect(answers.every((r) => r.status === 200)).toBe(true)
+    await vi.waitFor(() => expect(mail.mock.calls.length).toBe(7))
+    expect(await countOf(own.db, { key: "email-confirm", period: today() })).toBe(7)
+    expect(await countOf(own.db, { key: "email-everyone", period: today() })).toBe(7)
+    quiet.mockRestore()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+
+  it("still sends a password reset after confirmations used their share, even when many ask at once", async () => {
+    vi.stubEnv("RESEND_API_KEY", "key")
+    vi.stubEnv("EMAIL_FROM", "SkyHop <hello@example.com>")
+    vi.stubEnv("SKYHOP_EMAIL_PER_DAY", "10")
+    vi.stubEnv("SKYHOP_EMAIL_CONFIRM_SHARE", "70")
+    const mail = vi.fn<(url: unknown, init: RequestInit) => Promise<Response>>(async () => Response.json({ id: "1" }))
+    vi.stubGlobal("fetch", mail)
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {})
+    const own = await makeApp()
+    const people = await Promise.all(times(7, () => signUp(own)))
+    await vi.waitFor(() => expect(mail.mock.calls.length).toBe(7))
+    const extra = await signUp(own)
+    expect((await extra.post("/me/confirmation", undefined)).status).toBe(422)
+    await Promise.all(people.map((who) => ok(browser(own).post("/auth/request-password-reset", { email: who.email }))))
+    await vi.waitFor(() => expect(mail.mock.calls.length).toBe(10))
+    const bodies = mail.mock.calls.map((call) => JSON.parse(call[1].body as string) as { text: string })
+    expect(bodies.filter((m) => m.text.includes("/login?reset="))).toHaveLength(3)
+    expect(await countOf(own.db, { key: "email-everyone", period: today() })).toBe(10)
+    quiet.mockRestore()
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+
+  it("never counts more emails than the day's total when confirmations and resets overlap", async () => {
+    vi.stubEnv("SKYHOP_EMAIL_PER_DAY", "10")
+    vi.stubEnv("SKYHOP_EMAIL_CONFIRM_SHARE", "70")
+    const own = await makeApp()
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {})
+    const counted = await Promise.all([...times(20, () => countConfirmMail(own.db)), ...times(20, () => countResetMail(own.db))])
+    expect(counted.filter(Boolean).length).toBe(10)
+    expect(await countOf(own.db, { key: "email-everyone", period: today() })).toBe(10)
+    expect(await countOf(own.db, { key: "email-confirm", period: today() })).toBeLessThanOrEqual(7)
+    quiet.mockRestore()
+    vi.unstubAllEnvs()
   })
 })

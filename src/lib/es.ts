@@ -775,6 +775,7 @@ export const es: Record<keyof typeof zh, string> = {
   "Confirm your email address to ask Sky.": "Confirma tu correo electrónico para preguntarle a Sky.",
   "That's enough emails for one day. Check your spam folder, or try again tomorrow.": "Ya son suficientes correos por hoy. Revisa tu carpeta de spam o inténtalo de nuevo mañana.",
   "Couldn't send the email. Try again in a minute.": "No se pudo enviar el correo. Inténtalo de nuevo en un minuto.",
+  "Couldn't send the confirmation email. Try again later.": "No se pudo enviar el correo de confirmación. Inténtalo de nuevo más tarde.",
   "Send Email Again": "Enviar correo de nuevo",
   "Email Sent": "Correo enviado",
   "Your email address is confirmed. Ask Sky again.": "Tu correo electrónico está confirmado. Pregúntale a Sky de nuevo.",
