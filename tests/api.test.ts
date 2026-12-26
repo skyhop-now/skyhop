@@ -328,7 +328,7 @@ describe("itineraries", () => {
     await refused(who.get(`/itineraries/${d}`), 404)
     // The last one can go too, and a new one opens as usual.
     for (let i = 0; i < 2; i++) expect(await ok(who.del(`/itineraries/${c}`))).toEqual({ currentId: null })
-    expect(await list(who)).toEqual({ currentId: null, itineraries: [] })
+    expect(await list(who)).toEqual({ currentId: null, itineraries: [], keptTripIds: [] })
     const fresh = await newItinerary(who)
     expect(await current()).toBe(fresh.id)
   })

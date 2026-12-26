@@ -57,6 +57,7 @@ export function DaysView({
   onEditDay,
   onDeleteDay,
   buildingDayId,
+  readOnly = false,
 }: {
   store: TravelStore
   filter: string
@@ -69,6 +70,7 @@ export function DaysView({
   onDeleteDay: (d: Day) => void
   /** Sky is putting something on this one. */
   buildingDayId?: string
+  readOnly?: boolean
 }) {
   const { days } = store
   const { collapsed, toggle } = useCollapsed(OPEN_KEY, days)
@@ -100,6 +102,7 @@ export function DaysView({
       onEdit={() => onEditDay(day)}
       onDelete={() => onDeleteDay(day)}
       isBuilding={day.id === buildingDayId}
+      readOnly={readOnly}
     />
   ))
 }
@@ -118,6 +121,7 @@ function DayGroup({
   onEdit,
   onDelete,
   isBuilding,
+  readOnly,
 }: {
   day: Day
   store: TravelStore
@@ -133,6 +137,7 @@ function DayGroup({
   onEdit: () => void
   onDelete: () => void
   isBuilding: boolean
+  readOnly: boolean
 }) {
   const [routing, setRouting] = useState(false)
   const byId = new Map(store.places.map((p) => [p.id, p]))
@@ -166,6 +171,7 @@ function DayGroup({
           </span>
         </span>
       </SidebarGroupLabel>
+      {!readOnly && (
       <DropdownMenu>
         <DropdownMenuTrigger render={<SidebarGroupAction aria-label={t("{name} options", { name: day.name })} />}>
           <MoreHorizontalIcon />
@@ -192,6 +198,7 @@ function DayGroup({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      )}
       {routing && (
         <RouteDialog
           day={day}
@@ -250,6 +257,7 @@ function DayGroup({
                     {p.notes && <PlaceNotes notes={p.notes} />}
                   </span>
                 </SidebarMenuButton>
+                {!readOnly && (
                 <DropdownMenu>
                   <DropdownMenuTrigger render={<SidebarMenuAction showOnHover aria-label={t("{name} options", { name: p.name })} />}>
                     <MoreHorizontalIcon />
@@ -278,12 +286,14 @@ function DayGroup({
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
+                )}
               </SidebarMenuItem>
               </Fragment>
             )
           })}
           {isBuilding && <BuildingRow count={stops.length} />}
 
+          {!readOnly && (
           <SidebarMenuItem>
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -323,6 +333,7 @@ function DayGroup({
               </DropdownMenuContent>
             </DropdownMenu>
           </SidebarMenuItem>
+          )}
         </SidebarMenu>
       </CollapsibleContent>
     </SidebarGroup>

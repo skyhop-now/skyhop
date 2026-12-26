@@ -95,6 +95,7 @@ export const CONFIRMED_KEY = "skyhop:confirmed"
 export const getMe = () => request<Me>("GET", "/me")
 export const updateMe = (patch: z.input<typeof UpdateMe>) => request<Me>("PATCH", "/me", patch)
 export const updateSettings = (patch: z.input<typeof UpdateSettings>) => request<Me["settings"]>("PATCH", "/me/settings", patch)
+export const saveKeptTrips = (ids: string[]) => request<{ ids: string[] }>("PUT", "/me/kept-trips", { ids })
 /** Shrink the picture first: see LIMITS.avatarBytes and AVATAR_TYPES. */
 export const uploadAvatar = (picture: Blob) => request<{ image: string }>("PUT", "/me/avatar", picture)
 export const deleteAvatar = () => request("DELETE", "/me/avatar")

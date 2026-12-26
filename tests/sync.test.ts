@@ -19,7 +19,7 @@ class FakeStorage {
   }
 }
 
-const ACCESS: Access = { plan: null, endsAt: null, renewsAt: null, paid: false, trips: 100, people: 5, maps: "google", ratings: true, sky: { max: 30, left: 30, per: "day" }, mustConfirm: false }
+const ACCESS: Access = { plan: null, endsAt: null, renewsAt: null, paid: false, trips: 100, people: 5, maps: "google", ratings: true, sky: { max: 30, left: 30, per: "day" }, mustConfirm: false, graceUntil: null }
 
 type Change = { method: string; path: string; body?: unknown }
 type Sent = Change[]
@@ -551,7 +551,7 @@ describe("with an account", () => {
   }
   const lines = (sent: Sent) => sent.map((c) => `${c.method} ${c.path}`)
 
-  const FREE: Access = { plan: "free", endsAt: null, renewsAt: null, paid: false, trips: 1, people: 0, maps: "open", ratings: false, sky: { max: 1, left: 1, per: "once" }, mustConfirm: false }
+  const FREE: Access = { plan: "free", endsAt: null, renewsAt: null, paid: false, trips: 1, people: 0, maps: "open", ratings: false, sky: { max: 1, left: 1, per: "once" }, mustConfirm: false, graceUntil: null }
   const outboxKeys = () => [...Array(localStorage.length)].map((_, i) => localStorage.key(i)).filter((k) => k?.startsWith("skyhop:outbox"))
 
   test("on Free, the trip is sent to the server like on any plan", async () => {
@@ -568,7 +568,7 @@ describe("with an account", () => {
     const { library, sent, done } = await open([blank("a")], null, false, FREE)
     expect(library.canCreate()).toBe(true)
     library.createItinerary("Japan")
-    expect(library.getLibrary()).toEqual({ currentId: "a", items: [{ id: "a", name: "Japan", placeCount: 0 }] })
+    expect(library.getLibrary()).toEqual({ currentId: "a", items: [{ id: "a", name: "Japan", placeCount: 0 }], keptTripIds: [] })
     await done(1)
     expect(sent).toEqual([at("/itineraries/a", { name: "Japan" })])
     // Now it's in use.
@@ -602,6 +602,17 @@ describe("with an account", () => {
     expect(library.isReadOnly(library.getLibrary())).toBe(false)
     expect(library.getLibrary().items).toEqual([{ id: "a", name: "Kept", placeCount: 0 }, { id: "b", name: "Not kept", placeCount: 0, readOnly: true }])
     expect(library.isReadOnly({ ...library.getLibrary(), currentId: "b" })).toBe(true)
+  })
+
+  test("a change to a read-only trip is refused here, and never sent", async () => {
+    const { library, sent } = await open([blank("b", { name: "Not kept" })], null, false, FREE)
+    // The open trip is the first, so mark it read-only as the list would.
+    library.getLibrary().items[0].readOnly = true
+    library.change("POST", "/days", { id: "d", name: "Day 1", date: "" })
+    library.renameItinerary("Nope")
+    await new Promise((r) => setTimeout(r, 50))
+    expect(sent).toEqual([])
+    expect(library.getTrip().days).toEqual([])
   })
 
   test("on Free, a place picked on the landing page takes the place of a trip that was never used, and of no other", async () => {

@@ -156,7 +156,7 @@ test("deleting opens the neighbour, and after the last one nothing is open", asy
   expect(await ok("DELETE", "/one")).toEqual({ currentId: "four" })
   expect(await ok("DELETE", "/four")).toEqual({ currentId: "two" })
   for (let i = 0; i < 2; i++) expect(await ok("DELETE", "/two")).toEqual({ currentId: null })
-  expect(await ok<ItineraryList>("GET", "")).toEqual({ currentId: null, itineraries: [] })
+  expect(await ok<ItineraryList>("GET", "")).toEqual({ currentId: null, itineraries: [], keptTripIds: [] })
 })
 
 test("renaming, and merging how it was left", async () => {

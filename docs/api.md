@@ -13,11 +13,11 @@ Tables: [`server/db/schema.ts`](../server/db/schema.ts).
   `limit_reached` and saves nothing; deleting always works.
 - Signing up with an address that already has an account says so. Hiding that would mean confirming every address by email before the first login.
 - Plans (`server/plans.ts`) are checked on the server for every request. Limits are counted in the database, in one step, so asking many times at once doesn't get past them. Until `SKYHOP_PLANS` is on, everyone can save and host up to 5 people.
-  - Whether an itinerary can be changed goes by its host's plan, never a guest's. Free keeps one: the host's oldest. A change to another answers 402 `plan_required`, for the host and for guests. Reading, deleting a whole one, leaving, declining, stopping sharing and a `PATCH` with only `display` always work.
+  - Whether an itinerary can be changed goes by its host's plan, never a guest's. Free keeps one: the host's choice (`PUT /me/kept-trips`), or with none chosen a shared one first and then the oldest. For 14 days after a paid plan ends, every trip they already have stays editable. A change to another answers 402 `plan_required`, for the host and for guests. Reading, deleting a whole one, leaving, declining, stopping sharing and a `PATCH` with only `display` always work. Export is only in the browser, and always allowed.
   - One more itinerary of their own than the plan keeps (1 on Free, 100 otherwise): 422 `limit_reached`. Those they joined don't count towards Free's one.
   - Inviting, making a code and `POST /invitations/find` need Plus or Premium: 402 `plan_required`. Joining is for every plan.
   - Joining a full itinerary, or one whose host's plan doesn't host: 422 `limit_reached`. Up to 5 people on a Plus host's, 10 on a Premium host's, the host and those invited included.
-- `access`, in `Me` and from `POST /payments/check`, is only for showing: `trips` (how many of their own they can have and change), `people` (in an itinerary they host; 0 means they can only join), `maps` (`google` or `open`), `ratings` (Google's ratings, photos and reviews), `sky` and `mustConfirm` (Sky waits for their email address). There's no `saves` any more.
+- `access`, in `Me` and from `POST /payments/check`, is only for showing: `trips` (how many of their own they can have and change), `people` (in an itinerary they host; 0 means they can only join), `maps` (`google` or `open`), `ratings` (Google's ratings, photos and reviews), `sky`, `mustConfirm` (Sky waits for their email address) and `graceUntil` (until then, trips they already have stay editable after a paid plan ended). There's no `saves` any more.
 - Every change inside an itinerary also moves its `updatedAt` forward.
 - Confirming an email address is Better Auth's: `GET /api/auth/verify-email?token=` answers 200, or 401 with `TOKEN_EXPIRED` or `INVALID_TOKEN`. `POST /api/auth/send-verification-email` is off and answers 404; `POST /me/confirmation` is ours. `user.must_confirm` is false for accounts from before this, which are never asked.
 
@@ -31,6 +31,7 @@ Tables: [`server/db/schema.ts`](../server/db/schema.ts).
 | `PATCH /me` | `UpdateMe` | `Me` | |
 | `POST /me/confirmation` | | 204 | Sends the email to confirm their address again. 204 also when it's confirmed or not asked for. 422 `limit_reached` after 5 a day for one person or inbox, or 200 a day for everyone. 503 `unavailable` when it couldn't be sent |
 | `PATCH /me/settings` | `UpdateSettings` | `Settings` | Only what's sent changes. `language` is `en`, `zh` or `es`, null until chosen. 404 if `currentItineraryId` isn't theirs |
+| `PUT /me/kept-trips` | `KeptTrips` | `{ ids }` | Which of their own itineraries stay editable when Free keeps fewer. Empty: shared ones first, then the oldest. 404 if an id isn't theirs. 400 if that's more than the plan keeps |
 | `PUT /me/avatar` | the image itself | `{ image }` | WebP, PNG or JPEG up to 512 KB, checked by content |
 | `GET /me/avatar` | | the image | `ETag`, private cache |
 | `GET /avatars/:version` | | the image | Someone else's uploaded picture. The address can't be guessed, and comes with the people in a trip, an invitation or a search by email |
@@ -44,7 +45,7 @@ Tables: [`server/db/schema.ts`](../server/db/schema.ts).
 | `GET /site-photo?url` | | `{ image, description }` | What a hotel's own website shows in link previews. Only public addresses are visited. 1,000 a day per person, together with Yelp photos |
 | `GET /stays?lat&lng&in&out&…` | | `{ stays }` | Hotels with live prices from trivago, for Stays. At most 500 a day for each person and 10,000 for everyone |
 | `GET /yelp-photo?name&lat&lng` | | `{ enabled, photo }` | `enabled` is false without `YELP_API_KEY`. Shares the limit above |
-| `GET /itineraries` | | `ItineraryList` | Their own and those they joined, oldest first. `role` is only there when others are in it or invited, and `readOnly: true` when the host's plan doesn't keep it |
+| `GET /itineraries` | | `ItineraryList` | Their own and those they joined, oldest first. `role` is only there when others are in it or invited, and `readOnly: true` when the host's plan doesn't keep it. `keptTripIds` is the host's choice |
 | `GET /invitations` | | `InvitationList` | Itineraries they're invited to and haven't joined, with the host first in `people` |
 | `GET /invitations/live` | | `LiveTicket` | On Premium: where the browser hears at once that their invitations changed, like `GET /itineraries/:id/live`. `live` is null for everyone else, and where that isn't set up |
 | `POST /invitations/find` | `FindPerson` | `FoundPerson` | Whose account has exactly this user ID (`publicId`, from `GET /me`) or email address: only a name and picture, or null. 100 a day per person |
@@ -59,7 +60,7 @@ Tables: [`server/db/schema.ts`](../server/db/schema.ts).
 | `PATCH /itineraries/:id` | `UpdateItinerary` | `ItinerarySummary` | Name, how it was left (merged), and the budget for everyone together. `null` clears the budget. With only `display` it also works on one that's `readOnly` |
 | `PUT /itineraries/:id/trip` | `Trip` | `FullItinerary` | Replaces everything inside (import), also the budget: without one there, it has none |
 | `DELETE /itineraries/:id` | | `{ currentId }` | A guest only leaves it; the host deletes it for everyone. If it was open, its neighbour opens. Deleting the last one is allowed: `currentId` is then null and the browser makes a fresh unnamed one. One that is missing or someone else's gives the same 200 with the unchanged `currentId`, and nothing happens |
-| `GET /itineraries/:id/version` | | `ItineraryVersion` | When it last changed. The app asks every 2.5 seconds while a shared one is in view, and loads the itinerary when it moved |
+| `GET /itineraries/:id/version` | | `ItineraryVersion` | When it last changed, and `readOnly: true` when the host's plan doesn't keep it. The app asks every 2.5 seconds while a shared one is in view, or while a plan ending can turn it read-only, and loads the itinerary when either moved |
 | `GET /itineraries/:id/live` | | `LiveTicket` | On Premium, or on any plan in a Premium host's trip: where the browser hears at once that it changed, on Supabase's Realtime, and until when. It then asks for the version only every 30 seconds. `live` is null for everyone else, and where that isn't set up |
 | `DELETE /itineraries/:id/people` | | 204 | Only the host can, on every plan. Everyone else is out, and invitations and the code are gone. The trip stays |
 | `POST /itineraries/:id/here` | | `MemberList` | They have it open now. Answers with everyone in it, the host first (who also gets those invited, with `isInvited`), and who is active: heard from in the last 35 seconds |

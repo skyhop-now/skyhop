@@ -38,6 +38,8 @@ import {
   getLibrary,
   importTrip,
   isGuest,
+  isReadOnly,
+  refuseReadOnly,
   joinItinerary,
   nameOf,
   openItinerary,
@@ -94,8 +96,10 @@ export default function App({ revealed = true }: { revealed?: boolean }) {
   const isLoaded = data !== null
   const openId = data?.library.currentId
   const isShared = !!data?.library.items.find((i) => i.id === openId)?.role
+  // Also when a plan ending can turn this trip read-only, so the page hears it without a failed save.
+  const watchTrip = isShared || data?.access.plan === "free" || !!data?.access.graceUntil || !!data?.access.endsAt
   useEffect(() => (openId && isShared ? followPeople(openId) : undefined), [openId, isShared])
-  useEffect(() => (openId && isShared ? followTrip(openId) : undefined), [openId, isShared])
+  useEffect(() => (openId && watchTrip ? followTrip(openId) : undefined), [openId, watchTrip])
   useEffect(() => (isLoaded ? followInvitations() : undefined), [isLoaded])
 
   const [sky, setSky] = useState<{ invite: Invitation; parting: boolean } | null>(null)
@@ -312,6 +316,7 @@ function Planner({ itineraries, revealed }: { itineraries: Itineraries; revealed
     dayIds: string[],
     category = store.categories.find((x) => x.id === categoryId),
   ) => {
+    if (refuseReadOnly()) return
     const place = store.addPlace(c, categoryId, dayIds)
     setCandidate(null)
     setSearchKey((k) => k + 1)
@@ -350,6 +355,7 @@ function Planner({ itineraries, revealed }: { itineraries: Itineraries; revealed
 
   /** Puts a hotel Sky found on the nights it was found for. */
   const addHotel = (spot: FoundSpot) => {
+    if (refuseReadOnly()) return
     const { checkIn, checkOut } = spot.hotel!
     const nights = store.days.filter((d) => d.date >= checkIn && d.date < checkOut)
     if (!sky.addHotel(spot, nights.map((d) => d.id))) return
@@ -359,6 +365,7 @@ function Planner({ itineraries, revealed }: { itineraries: Itineraries; revealed
 
   /** Saves a suggested hotel, and adds it to the end of each day that ends there. The map stays where it is. */
   const saveStay = ({ name, address, lat, lng, website }: Stay) => {
+    if (refuseReadOnly()) return
     const found: Candidate = { name, address, lat, lng, website }
     const nights = stay.region ? nightsOf(stay.region, store.places, store.days) : []
     const dayIds = nights.map((d) => d.id)
@@ -516,6 +523,7 @@ function Planner({ itineraries, revealed }: { itineraries: Itineraries; revealed
               places={store.places}
               category={store.categories.find((c) => c.id === "stays")}
               onSave={saveStay}
+              readOnly={isReadOnly(itineraries.library)}
             />
           )}
           <ChatButton sky={{ ...sky, select: (id) => (id ? selectSpot(id) : sky.select(null)) }} />

@@ -90,6 +90,17 @@ describe("Polar's messages", () => {
     paying.set(who.id, [])
     await message({ external_id: who.id })
     expect(await access()).toMatchObject({ plan: "free", trips: 1, people: 0, paid: false })
+    const ended = await row()
+    expect(ended.endedAt).toBeInstanceOf(Date)
+    expect(ended.polarId).toBeNull()
+    expect((await access()).graceUntil).toBe(new Date(ended.endedAt!.getTime() + 14 * 86_400_000).toISOString())
+    const first = ended.endedAt!.getTime()
+    await message({ external_id: who.id })
+    expect((await row()).endedAt!.getTime()).toBe(first)
+    paying.set(who.id, [sub("plus-month")])
+    await message({ external_id: who.id })
+    expect(await access()).toMatchObject({ plan: "plus", graceUntil: null })
+    expect((await row()).endedAt).toBeNull()
   })
 
   test("each change of plan is counted once, however often Polar says so", async () => {

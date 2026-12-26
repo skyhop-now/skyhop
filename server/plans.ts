@@ -1,7 +1,7 @@
-import { and, asc, eq, gt, isNotNull, isNull, lt, or } from "drizzle-orm"
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm"
 import { LIMITS, TRIP_DAYS, TRIP_DAYS_FREE, type Access, type Plan } from "../shared/api.js"
 import type { Db, Tx } from "./db/client.js"
-import { itinerary, subscription, user } from "./db/schema.js"
+import { itinerary, joinCode, keptTrip, member, subscription, user } from "./db/schema.js"
 import { mustConfirm } from "./confirm.js"
 import { ApiFailure } from "./http.js"
 import { count } from "./metrics.js"
@@ -49,8 +49,8 @@ const PER_NETWORK_BEFORE = 60
 const UNPAID_PER_DAY = 200
 
 const ONE_TRIP = "Free keeps one itinerary. Get Plus or Premium for more."
-const NOT_THIS_ONE = "Free keeps one itinerary, your oldest. Get Plus or Premium to change this one."
-const HOST_NOT_THIS_ONE = "This itinerary can't be changed until its host gets Plus or Premium."
+const NOT_THIS_ONE = "Free keeps one itinerary. Choose which one stays editable, or get Plus or Premium to change this one."
+const HOST_NOT_THIS_ONE = "This itinerary can't be changed until its host's plan keeps it. You can still read and export it."
 const NO_HOSTING = "Get Plus or Premium to invite people to your itinerary."
 const HOST_FULL = "This itinerary's host can't add anyone right now."
 const TRIED = "You've used your free try with Sky. Get Plus or Premium to keep asking."
@@ -69,6 +69,8 @@ export const sellsPlans = () => plansOn() && canPay()
 
 /** How long a plan goes on after it should have been paid again, if Polar's message about that doesn't come. */
 const LATE_MS = 3 * 86_400_000
+/** After a paid plan ends, existing trips stay editable this long. Creating, hosting, maps and Sky follow Free at once. */
+export const GRACE_MS = 14 * 86_400_000
 
 type Has = { plan: Plan; endsAt: Date | null; renewsAt: Date | null; paid: boolean }
 
@@ -80,6 +82,7 @@ async function planOf(db: Db | Tx, userId: string): Promise<Has> {
     .where(
       and(
         eq(subscription.userId, userId),
+        isNull(subscription.endedAt),
         or(isNull(subscription.endsAt), gt(subscription.endsAt, new Date())),
         or(isNull(subscription.renewsAt), gt(subscription.renewsAt, new Date(Date.now() - LATE_MS))),
       ),
@@ -87,6 +90,25 @@ async function planOf(db: Db | Tx, userId: string): Promise<Has> {
   if (!found) return { plan: "free", endsAt: null, renewsAt: null, paid: false }
   const { polarId, ...rest } = found
   return { ...rest, paid: polarId !== null }
+}
+
+/** When their paid plan ended, from the stored time or from `ends_at` once that has passed. Evaluated at read time. */
+async function planEndedAt(db: Db | Tx, userId: string): Promise<Date | null> {
+  const [row] = await db.select({ endedAt: subscription.endedAt, endsAt: subscription.endsAt }).from(subscription).where(eq(subscription.userId, userId))
+  if (!row) return null
+  if (row.endedAt) return row.endedAt
+  if (row.endsAt && row.endsAt.getTime() <= Date.now()) return row.endsAt
+  return null
+}
+
+/** Until this moment, trips they already have stay as editable as on the plan that ended. */
+export async function graceUntil(db: Db | Tx, userId: string): Promise<Date | null> {
+  if (!plansOn()) return null
+  if ((await planOf(db, userId)).plan !== "free") return null
+  const ended = await planEndedAt(db, userId)
+  if (!ended) return null
+  const until = new Date(ended.getTime() + GRACE_MS)
+  return until.getTime() > Date.now() ? until : null
 }
 
 /**
@@ -103,11 +125,24 @@ export async function syncPlan(db: Db, userId: string) {
     const paid = await paidBy(userId)
     ;[before] = await tx.select({ plan: subscription.plan, endsAt: subscription.endsAt }).from(subscription).where(and(eq(subscription.userId, userId), isNotNull(subscription.polarId)))
     now = paid
-    if (!paid) await tx.delete(subscription).where(and(eq(subscription.userId, userId), isNotNull(subscription.polarId)))
-    else {
-      const set = { plan: paid.plan, endsAt: paid.endsAt, renewsAt: paid.renewsAt, polarId: paid.id, updatedAt: new Date() }
+    const was = await changeable(tx, userId)
+    if (!paid) {
+      // Keep the row so the grace period has a start. The first message wins: a retry must not move ended_at.
+      await tx
+        .update(subscription)
+        .set({
+          endedAt: sql`coalesce(${subscription.endedAt}, ${subscription.endsAt}, now())`,
+          endsAt: sql`coalesce(${subscription.endsAt}, now())`,
+          polarId: null,
+          renewsAt: null,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(subscription.userId, userId), isNotNull(subscription.polarId)))
+    } else {
+      const set = { plan: paid.plan, endsAt: paid.endsAt, renewsAt: paid.renewsAt, polarId: paid.id, endedAt: null, updatedAt: new Date() }
       await tx.insert(subscription).values({ userId, ...set }).onConflictDoUpdate({ target: subscription.userId, set })
     }
+    await bumpIfEditabilityMoved(tx, userId, was)
     return true
   })
   if (isThere) countPlan(userId, before, now)
@@ -168,6 +203,7 @@ const pays = (plan: Plan | null) => plan === "plus" || plan === "premium"
 export async function accessOf(db: Db, who: Person): Promise<Access> {
   await catchUp(db, who.id)
   const { plan, endsAt, renewsAt, paid, trips, people, maps, ratings, sky } = await rulesFor(db, who.id)
+  const until = await graceUntil(db, who.id)
   return {
     plan,
     endsAt: endsAt?.toISOString() ?? null,
@@ -179,6 +215,7 @@ export async function accessOf(db: Db, who: Person): Promise<Access> {
     ratings,
     sky: sky && { max: sky.max, per: sky.per, left: Math.max(0, sky.max - (await countOf(db, skyCounter(who, sky.per)))) },
     mustConfirm: !pays(plan) && (await mustConfirm(db, who.id)),
+    graceUntil: until?.toISOString() ?? null,
   }
 }
 
@@ -191,15 +228,74 @@ export async function hearsAtOnce(db: Db, userId: string, hostId: string) {
   return userId !== hostId && (await rulesFor(db, hostId)).live
 }
 
+/** How many of their own trips stay editable. During the grace after a paid plan, all of them. */
+async function tripsKept(tx: Db | Tx, hostId: string) {
+  const { trips } = await rulesFor(tx, hostId)
+  if (trips >= LIMITS.itineraries) return trips
+  if (await graceUntil(tx, hostId)) return LIMITS.itineraries
+  return trips
+}
+
+const isShared = sql<boolean>`(exists (select 1 from ${member} where ${member.itineraryId} = ${itinerary.id}) or exists (select 1 from ${joinCode} where ${joinCode.itineraryId} = ${itinerary.id} and ${joinCode.endsAt} > now()))`
+
 /**
- * Which of a host's trips can be changed, by the host and by its guests: as many as the host's plan keeps, the oldest
- * first. Null: all of them. The others can only be read and deleted, so nobody loses what they saved before their plan ended.
+ * Which of a host's trips can be changed, by the host and by its guests: as many as the host's plan keeps. The host's
+ * choice comes first, then shared trips, then the oldest. Null: all of them. The others can only be read, exported and
+ * deleted, so nobody loses what they saved before their plan ended.
  */
 export async function changeable(tx: Db | Tx, hostId: string): Promise<Set<string> | null> {
-  const { trips } = await rulesFor(tx, hostId)
+  const trips = await tripsKept(tx, hostId)
   if (trips >= LIMITS.itineraries) return null
-  const oldest = await tx.select({ id: itinerary.id }).from(itinerary).where(eq(itinerary.userId, hostId)).orderBy(asc(itinerary.createdAt), asc(itinerary.id)).limit(trips)
-  return new Set(oldest.map((i) => i.id))
+  const own = await tx
+    .select({ id: itinerary.id, shared: isShared })
+    .from(itinerary)
+    .where(eq(itinerary.userId, hostId))
+    .orderBy(asc(itinerary.createdAt), asc(itinerary.id))
+  const chosen = await tx.select({ id: keptTrip.itineraryId }).from(keptTrip).where(eq(keptTrip.userId, hostId)).orderBy(asc(keptTrip.position), asc(keptTrip.itineraryId))
+  const known = new Set(own.map((i) => i.id))
+  const ranked = [
+    ...chosen.map((c) => c.id).filter((id) => known.has(id)),
+    ...own.filter((i) => i.shared).map((i) => i.id),
+    ...own.map((i) => i.id),
+  ]
+  const kept: string[] = []
+  for (const id of ranked) if (!kept.includes(id) && kept.length < trips) kept.push(id)
+  return new Set(kept)
+}
+
+/** Moves the version of trips whose editability changed, so open clients load them again. Lock trips in id order. */
+export async function bumpIfEditabilityMoved(tx: Tx, hostId: string, was: Set<string> | null) {
+  const now = await changeable(tx, hostId)
+  const trips = await tx.select({ id: itinerary.id }).from(itinerary).where(eq(itinerary.userId, hostId)).orderBy(asc(itinerary.id))
+  for (const { id } of trips) {
+    const before = !was || was.has(id)
+    const after = !now || now.has(id)
+    if (before === after) continue
+    await tx.select({ id: itinerary.id }).from(itinerary).where(eq(itinerary.id, id)).for("update")
+    await tx.update(itinerary).set({ updatedAt: sql`greatest(clock_timestamp(), ${itinerary.updatedAt} + interval '1 millisecond')` }).where(eq(itinerary.id, id))
+  }
+}
+
+/** The host's stored choice, in the order they picked. */
+export async function keptTripIds(tx: Db | Tx, userId: string) {
+  const rows = await tx.select({ id: keptTrip.itineraryId }).from(keptTrip).where(eq(keptTrip.userId, userId)).orderBy(asc(keptTrip.position), asc(keptTrip.itineraryId))
+  return rows.map((r) => r.id)
+}
+
+/**
+ * Replaces which of their trips stay editable. Empty: back to the default. Ids must be their own, at most as many as
+ * there can be. Always under the host's user lock.
+ */
+export async function saveKeptTrips(tx: Tx, userId: string, ids: string[]) {
+  const unique = [...new Set(ids)]
+  const allowed = await tripsKept(tx, userId)
+  if (unique.length > allowed) throw new ApiFailure("bad_request", "That's more itineraries than can stay editable.")
+  if (unique.length) {
+    const found = await tx.select({ id: itinerary.id }).from(itinerary).where(and(eq(itinerary.userId, userId), inArray(itinerary.id, unique)))
+    if (found.length !== unique.length) throw new ApiFailure("not_found", "There's no itinerary with this id.")
+  }
+  await tx.delete(keptTrip).where(eq(keptTrip.userId, userId))
+  if (unique.length) await tx.insert(keptTrip).values(unique.map((itineraryId, position) => ({ userId, itineraryId, position })))
 }
 
 /** Refuses a change to a trip that the host's plan doesn't keep. Everything that changes a trip must ask this first. */

@@ -16,7 +16,7 @@ import {
 import { UserAvatar } from "@/components/user-avatar"
 import { readItinerary, type Itinerary } from "@/lib/itinerary"
 import { errorText } from "@/lib/api"
-import { canCreate, exportTrip, getTrip, isBlank, isGuest, isHost, isOnSmallPlan, nameOf, stopSharing, useAccess, type Library } from "@/lib/library"
+import { canCreate, exportTrip, getTrip, isBlank, isGuest, isHost, isOnSmallPlan, isReadOnly, nameOf, stopSharing, useAccess, type Library } from "@/lib/library"
 import { loadSidebarWidth } from "@/lib/sidebar-width"
 import type { Invitation } from "@shared/api"
 import { decline, useInvitations } from "@/lib/invitations"
@@ -43,6 +43,7 @@ export function AdvancedMenu({ store, itineraries }: { store: TravelStore; itine
   const { items } = library
   const currentName = nameOf(library)
   const guest = isGuest(library)
+  const locked = isReadOnly(library)
   const invitations = useInvitations()
   /** Anyone can join a trip. Inviting people to one is for Plus and Premium, and the server refuses it too. */
   const canHost = (useAccess()?.people ?? 0) > 0
@@ -130,11 +131,11 @@ export function AdvancedMenu({ store, itineraries }: { store: TravelStore; itine
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => setNaming((n) => ({ open: true, rename: true, session: n.session + 1 }))}>
+          <DropdownMenuItem disabled={locked} onClick={() => setNaming((n) => ({ open: true, rename: true, session: n.session + 1 }))}>
             <PencilIcon />
             {t("Rename Itinerary")}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => fileRef.current?.click()}>
+          <DropdownMenuItem disabled={locked} onClick={() => fileRef.current?.click()}>
             <UploadIcon />
             {t("Import Itinerary")}
           </DropdownMenuItem>

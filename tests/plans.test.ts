@@ -24,7 +24,7 @@ afterEach(() => {
 })
 
 const give = (person: Person, plan: "plus" | "premium", endsAt: Date | null = null) =>
-  t.db.insert(subscription).values({ userId: person.id, plan, endsAt }).onConflictDoUpdate({ target: subscription.userId, set: { plan, endsAt } })
+  t.db.insert(subscription).values({ userId: person.id, plan, endsAt, endedAt: null }).onConflictDoUpdate({ target: subscription.userId, set: { plan, endsAt, endedAt: null } })
 const QUESTION = { question: "Where do locals eat?", language: "en", trip: { places: [], days: [] } }
 /** The status, once the whole answer has come. */
 const ask = async (person: Person, headers?: Record<string, string>) => {
@@ -88,7 +88,7 @@ describe("before the plans start", () => {
     vi.stubEnv("SKYHOP_PLANS", value)
     await newItinerary(who, fullTrip())
     expect(await ask(who)).toBe(200)
-    expect((await getMe(who)).access).toEqual({ plan: null, endsAt: null, renewsAt: null, paid: false, trips: 100, people: 5, maps: "google", ratings: true, sky: { max: 30, left: 29, per: "day" }, mustConfirm: false })
+    expect((await getMe(who)).access).toEqual({ plan: null, endsAt: null, renewsAt: null, paid: false, trips: 100, people: 5, maps: "google", ratings: true, sky: { max: 30, left: 29, per: "day" }, mustConfirm: false, graceUntil: null })
   })
 
   test("a typing mistake turns them on, not off", async () => {
@@ -149,6 +149,83 @@ describe("saving", () => {
     await isFull(who.post("/itineraries", { id: uid(), name: "New" }))
     await ok(who.del(`/itineraries/${newer}`))
     await ok(who.post("/itineraries", { id: uid(), name: "New" }), 201)
+  })
+
+  test("on Free, a shared trip stays editable before an older private one", async () => {
+    const guest = await signUp(t)
+    await give(who, "plus")
+    const { id: oldest } = await newItinerary(who, fullTrip())
+    const { id: newer } = await newItinerary(who, fullTrip())
+    await gone(who.post("/invitations", { itineraryId: newer, email: guest.email }))
+    await gone(guest.post(`/invitations/${newer}/accept`, {}))
+    await t.db.delete(subscription)
+    expect((await list(who)).itineraries.map((i) => [i.id, i.readOnly])).toEqual([[oldest, true], [newer, undefined]])
+    await ok(who.patch(`/itineraries/${newer}`, { name: "Ours" }))
+    await needsPlan(who.patch(`/itineraries/${oldest}`, { name: "Mine" }))
+    expect((await list(guest)).itineraries[0]).toMatchObject({ id: newer, role: "guest" })
+    expect((await list(guest)).itineraries[0].readOnly).toBeUndefined()
+    await ok(guest.patch(`/itineraries/${newer}`, { name: "Still ours" }))
+  })
+
+  test("the host chooses which trip stays editable, and an empty choice goes back to the default", async () => {
+    await give(who, "plus")
+    const { id: oldest } = await newItinerary(who, fullTrip())
+    const { id: newer } = await newItinerary(who, fullTrip())
+    await t.db.delete(subscription)
+    const before = (await ok<{ updatedAt: string; readOnly?: true }>(who.get(`/itineraries/${newer}/version`)))
+    expect(before.readOnly).toBe(true)
+    expect(await ok(who.put("/me/kept-trips", { ids: [newer] }))).toEqual({ ids: [newer] })
+    expect((await list(who)).keptTripIds).toEqual([newer])
+    expect((await list(who)).itineraries.map((i) => [i.id, i.readOnly])).toEqual([[oldest, true], [newer, undefined]])
+    const after = await ok<{ updatedAt: string; readOnly?: true }>(who.get(`/itineraries/${newer}/version`))
+    expect(after.readOnly).toBeUndefined()
+    expect(after.updatedAt > before.updatedAt).toBe(true)
+    await ok(who.patch(`/itineraries/${newer}`, { name: "Kept" }))
+    await needsPlan(who.patch(`/itineraries/${oldest}`, { name: "Not kept" }))
+    expect(await ok(who.put("/me/kept-trips", { ids: [] }))).toEqual({ ids: [] })
+    expect((await list(who)).itineraries.map((i) => [i.id, i.readOnly])).toEqual([[oldest, undefined], [newer, true]])
+  })
+
+  test("can't keep someone else's trip, or more than the plan allows", async () => {
+    const other = await signUp(t)
+    const { id: theirs } = await newItinerary(other, fullTrip())
+    await give(who, "plus")
+    const { id: mine } = await newItinerary(who, fullTrip())
+    const { id: also } = await newItinerary(who, fullTrip())
+    await t.db.delete(subscription)
+    expect((await who.put("/me/kept-trips", { ids: [theirs] })).status).toBe(404)
+    expect((await who.put("/me/kept-trips", { ids: [mine, also] })).status).toBe(400)
+    expect((await list(who)).keptTripIds).toEqual([])
+  })
+
+  test("for 14 days after a paid plan ends, every trip stays editable, then Free keeps one", async () => {
+    const guest = await signUp(t)
+    await give(who, "plus")
+    const { id: oldest } = await newItinerary(who, fullTrip())
+    const { id: newer } = await newItinerary(who, fullTrip())
+    await gone(who.post("/invitations", { itineraryId: newer, email: guest.email }))
+    await gone(guest.post(`/invitations/${newer}/accept`, {}))
+    const ended = new Date()
+    await t.db.update(subscription).set({ endedAt: ended, polarId: null, endsAt: ended, renewsAt: null }).where(sql`${subscription.userId} = ${who.id}`)
+    const during = await getMe(who)
+    expect(during.access.plan).toBe("free")
+    expect(during.access.trips).toBe(1)
+    expect(during.access.graceUntil).not.toBeNull()
+    expect(Math.abs(Date.parse(during.access.graceUntil!) - ended.getTime() - 14 * 86_400_000)).toBeLessThan(2000)
+    expect((await list(who)).itineraries.map((i) => i.readOnly)).toEqual([undefined, undefined])
+    await ok(who.patch(`/itineraries/${oldest}`, { name: "During grace" }))
+    await ok(guest.patch(`/itineraries/${newer}`, { name: "Guests too" }))
+    await isFull(who.post("/itineraries", { id: uid(), name: "One more" }))
+    await t.db.update(subscription).set({ endedAt: new Date(Date.now() - 15 * 86_400_000) }).where(sql`${subscription.userId} = ${who.id}`)
+    expect((await getMe(who)).access.graceUntil).toBeNull()
+    expect((await list(who)).itineraries.map((i) => [i.id, i.readOnly])).toEqual([[oldest, true], [newer, undefined]])
+    expect((await ok<{ readOnly?: true }>(guest.get(`/itineraries/${newer}/version`))).readOnly).toBeUndefined()
+    expect((await ok<{ readOnly?: true }>(who.get(`/itineraries/${oldest}/version`))).readOnly).toBe(true)
+    await needsPlan(who.patch(`/itineraries/${oldest}`, { name: "After" }))
+    await ok(guest.patch(`/itineraries/${newer}`, { name: "Still shared" }))
+    // Reading and deleting still work, and so does a PATCH of only the view.
+    expect(await read(who, oldest)).toMatchObject({ name: "During grace" })
+    await ok(who.patch(`/itineraries/${oldest}`, { display: { view: "days" } }))
   })
 
   test.each(["plus", "premium"] as const)("%s can change everything", async (plan) => {
@@ -335,7 +412,7 @@ describe("getting a plan", () => {
   test("ends at its time, at once", async () => {
     const endsAt = new Date(Date.now() + 60_000)
     await give(who, "premium", endsAt)
-    expect((await getMe(who)).access).toEqual({ plan: "premium", endsAt: endsAt.toISOString(), renewsAt: null, paid: false, trips: 100, people: 10, maps: "google", ratings: true, sky: null, mustConfirm: false })
+    expect((await getMe(who)).access).toEqual({ plan: "premium", endsAt: endsAt.toISOString(), renewsAt: null, paid: false, trips: 100, people: 10, maps: "google", ratings: true, sky: null, mustConfirm: false, graceUntil: null })
     await give(who, "premium", new Date(Date.now() - 1000))
     expect((await getMe(who)).access).toMatchObject({ plan: "free", endsAt: null, trips: 1, people: 0 })
     await ok(who.post("/itineraries", { id: uid(), name: "New" }), 201)

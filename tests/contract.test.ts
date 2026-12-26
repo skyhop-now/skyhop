@@ -57,6 +57,7 @@ const outside: Call[] = [
   ["GET", "/me"],
   ["PATCH", "/me", { name: "Taken" }],
   ["PATCH", "/me/settings", { sidebarWidth: 300 }],
+  ["PUT", "/me/kept-trips", { ids: [] }],
   ["POST", "/me/confirmation"],
   ["PUT", "/me/avatar", PNG],
   ["GET", "/me/avatar"],
@@ -144,6 +145,7 @@ describe("what it refuses", () => {
   /** Endpoints with a body, and bodies that are wrong. */
   const wrong: [method: string, url: string, bodies: unknown[]][] = [
     ["PATCH", "/me", [{}, { name: "" }, { name: "   " }, { name: "x".repeat(101) }, { name: "a\0b" }, { name: 1 }]],
+    ["PUT", "/me/kept-trips", [{}, { ids: "x" }, { ids: ["a b"] }, { ids: [1] }, { ids: Array.from({ length: 101 }, (_, i) => `id${i}`) }]],
     [
       "PATCH",
       "/me/settings",
@@ -552,7 +554,7 @@ describe("overlapping requests", () => {
     for (const { id } of (await list(who)).itineraries) if (id !== a.id && id !== b.id) await ok(who.del(`/itineraries/${id}`))
     const answers = await Promise.all([who.del(`/itineraries/${a.id}`), who.del(`/itineraries/${b.id}`)])
     expect(answers.map((r) => r.status)).toEqual([200, 200])
-    expect(await list(who)).toEqual({ currentId: null, itineraries: [] })
+    expect(await list(who)).toEqual({ currentId: null, itineraries: [], keptTripIds: [] })
   })
 })
 
@@ -592,6 +594,7 @@ describe("the tables", () => {
     await ok(who.send("PUT", "/me/avatar", PNG, { "Content-Type": "image/png" }))
     await ok(who.patch("/me/settings", { sidebarWidth: 300 }))
     await app.db.insert(schema.subscription).values({ userId: who.id, plan: "plus" })
+    await app.db.insert(schema.keptTrip).values({ userId: who.id, itineraryId: id, position: 0 })
     // Counts what they asked. The free try, which stays, is in plans.test.ts.
     const answer = await who.post("/chat", { question: "Where do locals eat?", language: "en", trip: { places: [], days: [] } })
     expect(answer.status).toBe(200)

@@ -43,6 +43,7 @@ export function PlacesView({
   onEditCategory,
   onDeleteCategory,
   building,
+  readOnly = false,
 }: {
   store: TravelStore
   filter: string
@@ -53,6 +54,7 @@ export function PlacesView({
   onEditCategory: (c: Category) => void
   onDeleteCategory: (c: Category) => void
   building: Building | null
+  readOnly?: boolean
 }) {
   const { categories, places } = store
   const { collapsed, toggle } = useCollapsed(OPEN_KEY, categories)
@@ -97,7 +99,7 @@ export function PlacesView({
           canDrop && !isHome && overId === category.id && "bg-sidebar-accent outline-foreground/80",
         )}
         onDragOver={(e) => {
-          if (!canDrop) return
+          if (readOnly || !canDrop) return
           e.preventDefault() // allows dropping here
           e.dataTransfer.dropEffect = "move"
           if (overId !== category.id) setOverId(category.id)
@@ -116,7 +118,7 @@ export function PlacesView({
           }
         }}
         onDrop={(e) => {
-          if (!canDrop || !dragged) return
+          if (readOnly || !canDrop || !dragged) return
           e.preventDefault()
           const before = beforeId()
           if (!isHome) {
@@ -149,6 +151,7 @@ export function PlacesView({
             {canCollapse && <CollapseChevron collapsed={isCollapsed} />}
           </span>
         </SidebarGroupLabel>
+        {!readOnly && (
         <DropdownMenu>
           <DropdownMenuTrigger render={<SidebarGroupAction aria-label={t("{name} options", { name: category.name })} />}>
             <MoreHorizontalIcon />
@@ -164,6 +167,7 @@ export function PlacesView({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        )}
         <CollapsibleContent collapsed={isCollapsed}>
           <SidebarMenu>
             {items.length === 0 && !isBuilding && (
@@ -180,7 +184,7 @@ export function PlacesView({
                   key={p.id}
                   data-place-id={p.id}
                   data-poof={`places:${p.id}`}
-                  draggable={visible.length > 1 || items.length > 1}
+                  draggable={!readOnly && (visible.length > 1 || items.length > 1)}
                   onDragStart={(e) => {
                     e.dataTransfer.effectAllowed = "move"
                     e.dataTransfer.setData("text/plain", p.name)
@@ -224,6 +228,7 @@ export function PlacesView({
                       {p.notes && <PlaceNotes notes={p.notes} />}
                     </span>
                   </SidebarMenuButton>
+                  {!readOnly && (
                   <DropdownMenu>
                     <DropdownMenuTrigger render={<SidebarMenuAction showOnHover aria-label={t("{name} options", { name: p.name })} />}>
                       <MoreHorizontalIcon />
@@ -256,6 +261,7 @@ export function PlacesView({
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
+                  )}
                 </SidebarMenuItem>
               )
             })}

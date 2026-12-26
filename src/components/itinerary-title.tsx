@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react"
-import { nameOf, titleOf, type Library } from "@/lib/library"
+import { isReadOnly, nameOf, titleOf, type Library } from "@/lib/library"
 import { t } from "@/lib/i18n"
 import { stillness } from "@/lib/look"
 
@@ -29,14 +29,17 @@ export function ItineraryTitle({ library, isEmpty, onRename }: { library: Librar
   }, [editing])
 
   if (!editing) {
+    const locked = isReadOnly(library)
     return (
       <button
         ref={(el) => void (shown.current = el)}
         type="button"
         autoFocus={byKey}
-        className="-mx-1 min-w-0 cursor-text touch-manipulation truncate rounded-md px-1 text-left outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/50"
-        title={`${title}\n${t("Click to rename")}`}
+        disabled={locked}
+        className="-mx-1 min-w-0 cursor-text touch-manipulation truncate rounded-md px-1 text-left outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-default disabled:hover:bg-transparent"
+        title={locked ? title : `${title}\n${t("Click to rename")}`}
         onClick={() => {
+          if (locked) return
           cancelled.current = false
           setByKey(false)
           swap(true)
