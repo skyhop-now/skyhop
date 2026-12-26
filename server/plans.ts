@@ -58,7 +58,7 @@ const MONTH_USED = "You've reached this month's limit for Sky. It starts again n
 const DAY_USED = "That's a lot of questions for one day. Try again tomorrow."
 const HOUR_USED = "That's a lot of questions in one hour. Try again a little later."
 const NETWORK_USED = "Too many free tries from this network today. Try again tomorrow."
-const UNCONFIRMED = "Confirm your email address to ask Sky."
+const UNCONFIRMED = "Confirm your email address to ask Sky again."
 const UNPAID_USED = "Sky has answered a lot of free questions today. Try again tomorrow."
 
 /** SKYHOP_PLANS turns the plans on. Anything that isn't clearly "off" does, so a typing mistake never gives them away. */
@@ -155,6 +155,9 @@ function skyCounter(who: Person, per: "once" | "day" | "month") {
   return { key: `sky:${who.id}`, period: per === "day" ? today() : today().slice(0, 7), userId: who.id }
 }
 
+/** One Sky answer before the address is confirmed. Also by inbox, so a new account with it doesn't get another. */
+const beforeConfirm = (who: Person) => ({ key: `sky-before-confirm:${scrambled("inbox", inbox(who.email))}`, period: "once" })
+
 async function rulesFor(db: Db | Tx, userId: string) {
   if (!plansOn()) return { plan: null, endsAt: null, renewsAt: null, paid: false, ...BEFORE }
   const has = await planOf(db, userId)
@@ -237,28 +240,44 @@ export const tripDaysOf = async (db: Db, userId: string) => (await rulesFor(db, 
 /** Counts a question for Sky, or refuses it. Gives back how to undo that, for when Sky couldn't answer, and their plan. */
 export async function spendQuestion(db: Db, who: Person, ip: string): Promise<{ giveBack: () => Promise<void>; plan: Plan | null }> {
   const { sky, plan } = await rulesFor(db, who.id)
-  // Before anything is counted. An address is free to make up, and an answer isn't.
-  if (!pays(plan) && (await mustConfirm(db, who.id))) throw new ApiFailure("unconfirmed", UNCONFIRMED)
-  // First, and never given back, so asking again and again after a refusal or an error stops too.
-  if (!(await countOne(db, { key: `sky-hour:${who.id}`, period: new Date().toISOString().slice(0, 13), userId: who.id }, PER_HOUR))) throw new ApiFailure("limit_reached", HOUR_USED)
-  if (!(await countOne(db, { key: `sky-day:${who.id}`, period: today(), userId: who.id }, PER_DAY))) throw new ApiFailure("limit_reached", DAY_USED)
-  if (!sky) return { giveBack: async () => {}, plan }
-  const counter = skyCounter(who, sky.per)
-  if (!(await countOne(db, counter, sky.max))) {
-    if (sky.per === "once") throw new ApiFailure("plan_required", TRIED)
-    throw new ApiFailure("limit_reached", sky.per === "month" ? MONTH_USED : DAY_USED)
+  // One answer before they confirm, then the gate. countOne is one step, so two requests at once can't both get it.
+  const waiting = !pays(plan) && (await mustConfirm(db, who.id))
+  const once = waiting ? beforeConfirm(who) : null
+  if (once && !(await countOne(db, once, 1))) throw new ApiFailure("unconfirmed", UNCONFIRMED)
+  let held = !!once
+  const dropOnce = async () => {
+    if (!held || !once) return
+    held = false
+    await uncountOne(db, once)
   }
-  const giveBack = async () => void (await uncountOne(db, counter))
-  if (sky.per !== "month") {
-    const perNetwork = sky.per === "once" ? TRIES_PER_NETWORK : PER_NETWORK_BEFORE
-    const refused =
-      ip && !(await countOne(db, { key: `sky-network:${scrambled("network", network(ip))}`, period: today() }, perNetwork))
-        ? NETWORK_USED
-        : !(await countOne(db, { key: "sky-unpaid", period: today() }, UNPAID_PER_DAY)) && UNPAID_USED
-    if (refused) {
-      await giveBack()
-      throw new ApiFailure("limit_reached", refused)
+  try {
+    // First, and never given back, so asking again and again after a refusal or an error stops too.
+    if (!(await countOne(db, { key: `sky-hour:${who.id}`, period: new Date().toISOString().slice(0, 13), userId: who.id }, PER_HOUR))) throw new ApiFailure("limit_reached", HOUR_USED)
+    if (!(await countOne(db, { key: `sky-day:${who.id}`, period: today(), userId: who.id }, PER_DAY))) throw new ApiFailure("limit_reached", DAY_USED)
+    if (!sky) return { giveBack: dropOnce, plan }
+    const counter = skyCounter(who, sky.per)
+    if (!(await countOne(db, counter, sky.max))) {
+      if (sky.per === "once") throw new ApiFailure("plan_required", TRIED)
+      throw new ApiFailure("limit_reached", sky.per === "month" ? MONTH_USED : DAY_USED)
     }
+    const giveBack = async () => {
+      await uncountOne(db, counter)
+      await dropOnce()
+    }
+    if (sky.per !== "month") {
+      const perNetwork = sky.per === "once" ? TRIES_PER_NETWORK : PER_NETWORK_BEFORE
+      const refused =
+        ip && !(await countOne(db, { key: `sky-network:${scrambled("network", network(ip))}`, period: today() }, perNetwork))
+          ? NETWORK_USED
+          : !(await countOne(db, { key: "sky-unpaid", period: today() }, UNPAID_PER_DAY)) && UNPAID_USED
+      if (refused) {
+        await giveBack()
+        throw new ApiFailure("limit_reached", refused)
+      }
+    }
+    return { giveBack, plan }
+  } catch (e) {
+    await dropOnce()
+    throw e
   }
-  return { giveBack, plan }
 }

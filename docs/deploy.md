@@ -105,19 +105,19 @@ Without this, someone who forgets their password can't get back in. It needs a d
 1. In [Resend](https://resend.com), add your domain under **Domains** and make an API key.
 2. Add `RESEND_API_KEY`, and `EMAIL_FROM` such as `SkyHop <hello@skyhop.now>`, to Vercel. Then redeploy.
 
-The same two settings also turn on confirming an email address: whoever signs up gets a link, and Sky waits for it from people who don't pay.
+The same two settings also turn on confirming an email address: whoever signs up gets a link, and Sky answers once, then waits for it from people who don't pay.
 Without them nobody is asked. Accounts from before this are never asked, nor are those with Google or Apple, or with Plus or Premium.
 
 - At most 200 confirmation emails go out a day (`PER_DAY` in `server/confirm.ts`). Resend's free plan sends about 100 a day, resets included:
   lower the number or get a bigger plan, or a busy day leaves no room for reset emails.
-- If these emails land in spam, new people can't use their free question for Sky. Check the domain's records in Resend.
+- If these emails land in spam, new people get one answer from Sky and then can't ask again until they confirm. Check the domain's records in Resend.
 
 ## Check it
 
 - [ ] <https://skyhop.now/api/health> shows `{"ok":true}`. An error means the database can't be reached or its tables weren't made
 - [ ] <https://skyhop.now/api/config> shows `true` for each way of logging in you set up
 - [ ] Sign up with an email, add a place, and rename the itinerary by clicking its name
-- [ ] If you set up emails: the one to confirm the address arrives, and Sky answers once its link is opened
+- [ ] If you set up emails: the one to confirm the address arrives, Sky answers once before it is opened, and again after
 - [ ] Reload: it's all still there. Log in on your phone: it's there too
 - [ ] Log out and back in, then try Google and Apple if you set them up
 - [ ] Add a profile picture

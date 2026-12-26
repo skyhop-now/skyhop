@@ -26,6 +26,6 @@ export const sendConfirmation = (to: string, link: string) =>
   send(
     to,
     "Confirm your email address for SkyHop",
-    `Confirm your email address here:\n${link}\n\nThen Sky, SkyHop's AI, can answer your questions. The link works for one day. If you didn't sign up for SkyHop, ignore this email.`,
-    `<p>Confirm your email address, and Sky, SkyHop's AI, can answer your questions.</p><p><a href="${link}">Confirm email address</a></p><p>The link works for one day. If you didn't sign up for SkyHop, ignore this email.</p>`,
+    `Confirm your email address here:\n${link}\n\nSky, SkyHop's AI, can answer one question before that. Confirm to keep asking. The link works for one day. If you didn't sign up for SkyHop, ignore this email.`,
+    `<p>Confirm your email address so Sky, SkyHop's AI, can keep answering your questions.</p><p><a href="${link}">Confirm email address</a></p><p>The link works for one day. If you didn't sign up for SkyHop, ignore this email.</p>`,
   )

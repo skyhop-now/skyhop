@@ -72,10 +72,11 @@ function TurnView({ turn, step, sky }: { turn: Turn; step: Message | null; sky: 
   const { question, files, answer, spots, missing, planned, error, kept = [], undone, budget, fewer } = turn
   const access = useAccess()
   const isLast = turn === sky.turns.at(-1)
-  // Refused until they confirm their address, which they may have done since.
+  // After one answer, or a refusal, until they confirm their address, which they may have done since.
+  const answered = !error && (!!answer || spots.length > 0)
   const isConfirmed = !!turn.unconfirmed && access?.mustConfirm === false
-  const waits = !!turn.unconfirmed && !isConfirmed && isLast
-  const isUsedUp = !!access?.plan && access.sky?.left === 0 && isLast
+  const waits = (!!turn.unconfirmed || answered) && !!access?.mustConfirm && isLast
+  const isUsedUp = !!access?.plan && !access.mustConfirm && access.sky?.left === 0 && isLast
   return (
     <div className="grid gap-2">
       <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3 py-2">
@@ -145,7 +146,7 @@ function TurnView({ turn, step, sky }: { turn: Turn; step: Message | null; sky: 
           error && !isUsedUp && !waits && !isConfirmed && <span className="text-destructive">{tr(error)}</span>
         )}
       </div>
-      {!step && waits && <ConfirmFirst text={tr(error)} />}
+      {!step && waits && <ConfirmFirst text={error ? tr(error) : t("Confirm your email address to ask Sky again.")} />}
       {!step && isConfirmed && isLast && <p className="text-xs text-muted-foreground">{t("Your email address is confirmed. Ask Sky again.")}</p>}
       {!step && isUsedUp && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted px-3 py-2">

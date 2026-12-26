@@ -3,10 +3,10 @@
  * TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres npx vitest run tests/postgres.test.ts
  */
 import { sql } from "drizzle-orm"
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import type { Tx } from "../server/db/client.js"
 import { user } from "../server/db/schema.js"
-import type { FullItinerary } from "../shared/api.js"
+import type { ApiError, FullItinerary } from "../shared/api.js"
 import { PASSWORD, aDay, aLeg, aPlace, browser, contents, dayOf, fullTrip, getMe, gone, list, makeApp, newItinerary, ok, read, refused, signUp, uid, type TestApp } from "./helpers.js"
 
 const times = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i))
@@ -20,6 +20,32 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("on real Postgres", () => {
 
   it("is up", async () => {
     expect(await ok(browser(t).get("/health"))).toEqual({ ok: true })
+  })
+
+  it("lets only one Sky answer through before the address is confirmed", async () => {
+    vi.stubEnv("GEMINI_API_KEY", "")
+    vi.stubEnv("MONID_API_KEY", "")
+    vi.stubEnv("SKYHOP_PLANS", "on")
+    vi.stubEnv("RESEND_API_KEY", "key")
+    vi.stubEnv("EMAIL_FROM", "SkyHop <hello@example.com>")
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ id: "1" })))
+    try {
+      const who = await signUp(t)
+      const question = { question: "Where do locals eat?", language: "en", trip: { places: [], days: [] } }
+      const answers = await Promise.all(
+        Array.from({ length: 8 }, async () => {
+          const res = await who.post("/chat", question)
+          const text = await res.text()
+          return res.status === 200 ? 200 : `${res.status} ${(JSON.parse(text) as ApiError).error.code}`
+        }),
+      )
+      expect(answers.filter((status) => status === 200)).toHaveLength(1)
+      expect(answers.filter((status) => status === "403 unconfirmed")).toHaveLength(7)
+      expect((await getMe(who)).access).toMatchObject({ mustConfirm: true, sky: { left: 0 } })
+    } finally {
+      vi.unstubAllEnvs()
+      vi.unstubAllGlobals()
+    }
   })
 
   it("makes one account when the same email signs up twice at once", async () => {

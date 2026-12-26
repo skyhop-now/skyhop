@@ -214,7 +214,7 @@ The key is in the page for everyone, also on Free, so someone can call Google wi
 
 - Their one question for Sky, at most "Plan 3 days": 4 Gemini calls, 6 to 9 searches, and about 15 places on Google at $17 per 1,000, up to 3 lookups each. About $0.30 of Google once the 5,000 free ones a month are used, and more with spares.
 - Nothing for the map, search, ratings and photos: on Free those are OpenStreetMap's, and Google's ratings, photos and reviews aren't asked for.
-- It's held back by one question for each account, a confirmed email address first, 5 free tries a day from one network (`TRIES_PER_NETWORK`) and 200 questions a day for all who don't pay.
+- It's held back by one question for each account, 5 free tries a day from one network (`TRIES_PER_NETWORK`) and 200 questions a day for all who don't pay. Sky answers once before the email address is confirmed, then waits for it.
 
 **What changes the cost**
 
@@ -240,7 +240,7 @@ A week's plan counts as **one question**, like "do I need cash?", though it cost
 
 | | Free | Plus | Premium |
 | --- | --- | --- | --- |
-| Questions for Sky | 1, ever, once the email address is confirmed | 100 a month | No set number |
+| Questions for Sky | 1, ever. Sky answers once before the email address is confirmed, then waits for it | 100 a month | No set number |
 | Days Sky plans at once | 3 (`TRIP_DAYS_FREE`) | 7 | 7 |
 | Saves trips | 1 | Up to 100 (`LIMITS.itineraries`) | Up to 100 |
 | Joins someone's trip as a guest | Yes | Yes | Yes |
@@ -267,7 +267,7 @@ A week's plan counts as **one question**, like "do I need cash?", though it cost
 - Trips and chats are kept the same way on every plan: trips through the outbox, chats in `localStorage`. `src/lib/tab-store.ts` only picks up a trip that a page from before this handed over as it reloaded.
 - **Free gets OpenStreetMap's map and search, and no Google ratings, photos or reviews.** `access.maps` and `access.ratings` say so, `chooseMaps` in `src/lib/google.ts` applies them once before the planner shows, and the code asks `usesGoogle()`, `showsRatings()` and `findsOnGoogle()`, never the key. Another plan reloads the page, as a page can't swap its map. Nothing on the server pays Google, so there's nothing for it to refuse: see "What a question costs".
 - A place that was kept without a photo is looked up again on a paid plan, so trips made on Free get their photos after an upgrade.
-- **Sky waits for a confirmed email address** from people who don't pay (`mustConfirm` in `server/confirm.ts`, asked in `spendQuestion` before anything is counted, 403 `unconfirmed`). See "Accounts" below.
+- **Sky answers once, then waits for a confirmed email address** from people who don't pay (`mustConfirm` in `server/confirm.ts`). `spendQuestion` claims that one answer with `countOne` (`sky-before-confirm`, by inbox) before anything else is counted, so two requests at once can't both get it. After that, 403 `unconfirmed`. The free try, the per-network limit and the 200/day unpaid cap still apply to that one answer. See "Accounts" below.
 - `GET /me` tells the app what's allowed, in `access`: `trips`, `people` (0: can't host), `maps`, `ratings`, `sky` and `mustConfirm`. That's only for showing it. Hiding a button protects nothing: the server must refuse too.
 
 To try them, put `SKYHOP_PLANS=on` in `.env.local` and restart. You're then on Free. To give a local account a plan, stop the dev server and run
@@ -293,7 +293,7 @@ Shorter, as each file says at its top what it does and why. [docs/guide.md](docs
 
 - Better Auth (`server/auth.ts`) does email and password, Google and Apple, and its own limits in the `rate_limit` table. `requireUser` and `sameOrigin` are in `server/session.ts`. `src/lib/auth-client.ts` is the browser's side, with the login pages in `src/login/`.
 - Password reset emails go through Resend (`server/email.ts`), at most 5 a day to one inbox. Without its key there's no reset.
-- **Signing up sends a link to confirm the address**, through Resend too. Nothing waits for it but Sky, and only for people who don't pay. Never asked: Plus and Premium, accounts with Google or Apple, accounts from before migration 0012 (`user.must_confirm` is false for them), and everyone where `RESEND_API_KEY` and `EMAIL_FROM` aren't both set.
+- **Signing up sends a link to confirm the address**, through Resend too. Nothing waits for it but Sky, after one answer, and only for people who don't pay. Never asked: Plus and Premium, accounts with Google or Apple, accounts from before migration 0012 (`user.must_confirm` is false for them), and everyone where `RESEND_API_KEY` and `EMAIL_FROM` aren't both set.
   - The link is `/login?confirm=…`, works for 24 hours and logs nobody in. `src/login/confirm-panel.tsx` says how it went. The planner notices on focus and through the `skyhop:confirmed` storage key.
   - `POST /me/confirmation` sends it again: 5 a day for each person and each inbox, signing up included, and 200 a day for everyone (`server/confirm.ts`). Better Auth's own `/send-verification-email` is off, as it lets anyone send mail to any address.
   - Don't mark old accounts as verified to spare them: `email_verified` is also what lets Google or Apple join an account.
@@ -396,7 +396,7 @@ Update this part when it changes.
 
 - **Plans are on and on sale** since December 23, 2026. Buying, cancelling and deleting the account were tried in Polar's sandbox, not yet with a real card.
 - **PostHog is live** since December 23, 2026. Its dashboard "SkyHop - Growth" has the path to paying, who comes back, where people come from and what Gemini costs.
-- **The Mac app doesn't know about plans yet.** It still uses Google Maps for everyone, and from Sky it gets a 403 `unconfirmed` with no button to send the email again.
+- **The Mac app doesn't know about plans yet.** It still uses Google Maps for everyone. From Sky it gets one answer, then a 403 `unconfirmed` with no button to send the email again.
 - **Every download button says "Coming Soon!"**, also the Mac's: its installer is in a private repo and Apple hasn't checked it yet. The old link and install steps are in the git history of `src/landing/download.tsx`.
 - **Pushing changes at once is on `main`** since December 25, 2026, for Premium and for everyone who pays in a Premium host's trip. It only works once the two `SKYHOP_SUPABASE_…` settings are in Vercel, and it hasn't been seen working against the real Supabase project yet: try it with two browsers. The pricing page promises it since December 26, 2026 ("Instant updates"), invitations included, so it has to work. Next: private channels instead of public ones.
 - **The new split of the plans is built on the branch `tiers`, not on `main` yet**, as of December 26, 2026: one saved trip on Free, free guests, 5 or 10 people by the host's plan, OpenStreetMap on Free, 3 days from Sky on Free, and a confirmed email address before Sky. Not tested against real Google, real Resend or the real Supabase project. Accounts from before it aren't asked to confirm.
