@@ -673,6 +673,7 @@ export const zh = {
   "Not counted, in another currency: {list}.": "未計入其他幣別：{list}。",
   "See it on {site}": "在 {site} 上查看",
   "Sky can't answer yet.": "Sky 暫時無法回答。",
+  "Sky is temporarily unavailable. Try again later.": "Sky 暫時無法使用，請稍後再試。",
   "That's a lot of questions for one day. Try again tomorrow.": "今天的提問次數太多了，請明天再試。",
   "Add Images And Files": "新增圖片和檔案",
   "Added files": "已新增的檔案",

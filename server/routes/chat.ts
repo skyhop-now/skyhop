@@ -1,6 +1,7 @@
 import { Hono } from "hono"
 import { AskSky, type SkyEvent } from "../../shared/api.js"
 import { ApiFailure, body, forLog, type Env, ipOf } from "../http.js"
+import { SKY_OFF, skyDisabled } from "../kill-switch.js"
 import { count } from "../metrics.js"
 import { accessOf, spendQuestion } from "../plans.js"
 import { askSky } from "../sky.js"
@@ -15,6 +16,8 @@ chat.post("/", async (c) => {
   const { headers } = c.req.raw
   // Refuses when Sky isn't set up, before anything is counted. Nothing is asked until the first part is read.
   const asked = await body(c, AskSky)
+  // Turned off with SKY_DISABLED: say so before anything is counted or asked of Gemini.
+  if (skyDisabled()) throw new ApiFailure("unavailable", SKY_OFF)
   // Sky had the app do something, and goes on with the same question.
   const isNext = asked.went !== undefined
   const at = isNext ? await takePass(db, user.id, asked) : firstLeg()

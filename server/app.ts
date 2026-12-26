@@ -5,6 +5,7 @@ import { LIMITS, type ApiError, type Config } from "../shared/api.js"
 import { user } from "./db/schema.js"
 import { ApiFailure, forLog, type Deps, type Env } from "./http.js"
 import { authConfig } from "./auth.js"
+import { mapsDisabled, skyDisabled } from "./kill-switch.js"
 import { startMacSignIn } from "./mac.js"
 import { metricsConfig } from "./metrics.js"
 import { requireSaving, sellsPlans } from "./plans.js"
@@ -38,7 +39,9 @@ export function createApp({ db, auth }: Deps) {
     await db.select({ id: user.id }).from(user).limit(1)
     return c.json({ ok: true })
   })
-  app.get("/config", (c) => c.json({ ...authConfig(), payments: sellsPlans(), metrics: metricsConfig(c.req.raw.headers) } satisfies Config))
+  app.get("/config", (c) =>
+    c.json({ ...authConfig(), payments: sellsPlans(), metrics: metricsConfig(c.req.raw.headers), skyDisabled: skyDisabled(), mapsDisabled: mapsDisabled() } satisfies Config),
+  )
   app.get("/auth/mac/start", startMacSignIn)
   app.on(["GET", "POST"], "/auth/*", (c) => auth.handler(c.req.raw))
 

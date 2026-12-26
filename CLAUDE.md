@@ -157,6 +157,8 @@ The answer then ends with a `use`, the browser does it, and sends the same quest
 
 Every real question costs money, so anything that calls Gemini or Monid must go through `spendQuestion` first.
 
+**Switches for costs running away.** `SKY_DISABLED=on` makes `POST /chat` answer 503 "Sky is temporarily unavailable. Try again later." before anything is counted or asked of Gemini. `MAPS_DISABLED=on` makes browsers use the OpenStreetMap map and search, and skip Google's lookups for places, photos, ratings and reviews, as they do without a key. The browser learns both from `GET /config` before the planner shows, and waits at most 3 seconds for it. Both are off unless set to on, true, yes or 1 (`server/kill-switch.ts`). Vercel only gives a deployment the settings it was built with, so redeploy after changing one.
+
 ### What a question costs
 
 Keep this true: when you change how many calls are made, how much is sent along or how long something is kept, change it here too. Prices were looked up on December 24, 2026.
